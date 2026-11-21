@@ -32,7 +32,7 @@ use crate::window::ResolvedWindowRules;
 
 // ashd: unbounded (infinite canvas) mode of the floating space.
 mod canvas_mode;
-use canvas_mode::ashd_u_pos;
+use canvas_mode::{ashd_u_pos, FocusDir};
 
 /// By how many logical pixels the directional move commands move floating windows.
 pub const DIRECTIONAL_MOVE_PX: f64 = 50.;
@@ -922,18 +922,34 @@ impl<W: LayoutElement> FloatingSpace<W> {
     }
 
     pub fn focus_left(&mut self) -> bool {
+        // ashd: the canvas picks by vxwm's score instead.
+        if self.canvas.is_some() {
+            return self.ashd_focus_vxwm(FocusDir::Left);
+        }
         self.focus_directional(|focus, other| focus.x - other.x)
     }
 
     pub fn focus_right(&mut self) -> bool {
+        // ashd: the canvas picks by vxwm's score instead.
+        if self.canvas.is_some() {
+            return self.ashd_focus_vxwm(FocusDir::Right);
+        }
         self.focus_directional(|focus, other| other.x - focus.x)
     }
 
     pub fn focus_up(&mut self) -> bool {
+        // ashd: the canvas picks by vxwm's score instead.
+        if self.canvas.is_some() {
+            return self.ashd_focus_vxwm(FocusDir::Up);
+        }
         self.focus_directional(|focus, other| focus.y - other.y)
     }
 
     pub fn focus_down(&mut self) -> bool {
+        // ashd: the canvas picks by vxwm's score instead.
+        if self.canvas.is_some() {
+            return self.ashd_focus_vxwm(FocusDir::Down);
+        }
         self.focus_directional(|focus, other| other.y - focus.y)
     }
 

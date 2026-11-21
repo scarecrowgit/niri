@@ -18,6 +18,7 @@ mod animations;
 mod canvas; // ashd
 mod client_scale; // ashd
 mod decorations; // ashd
+mod focus_vxwm; // ashd
 mod fullscreen;
 mod fullscreen_ws; // ashd
 mod mode_switch; // ashd

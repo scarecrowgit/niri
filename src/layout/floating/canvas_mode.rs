@@ -24,6 +24,36 @@ pub(super) fn ashd_u_pos(canvas: Option<CanvasTransform>, data: &Data) -> Point<
     }
 }
 
+/// Direction of a keyboard focus move on the canvas.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum FocusDir {
+    Left,
+    Right,
+    Up,
+    Down,
+}
+
+/// vxwm's directional focus score of a candidate whose centre is `(dx, dy)` away from the
+/// focused window's centre (positive x is right, positive y is down), or `None` when the
+/// candidate is not strictly in direction `dir`.
+///
+/// Returns `(score, lateral)` where `score = axial + lateral² / (axial + 1)`: the distance along
+/// the requested axis plus the squared perpendicular offset, softened by the axial distance. The
+/// lowest score wins; `lateral` is what ties are broken by.
+pub(super) fn vxwm_focus_score(dir: FocusDir, dx: f64, dy: f64) -> Option<(f64, f64)> {
+    let (axial, lateral) = match dir {
+        FocusDir::Left => (-dx, dy.abs()),
+        FocusDir::Right => (dx, dy.abs()),
+        FocusDir::Up => (-dy, dx.abs()),
+        FocusDir::Down => (dy, dx.abs()),
+    };
+    // Strictly in the requested direction (also rejects NaN).
+    if axial.partial_cmp(&0.) != Some(std::cmp::Ordering::Greater) {
+        return None;
+    }
+    Some((axial + lateral * lateral / (axial + 1.), lateral))
+}
+
 impl Data {
     fn new_canvas<W: LayoutElement>(
         working_area: Rectangle<f64, Logical>,
@@ -61,6 +91,61 @@ impl<W: LayoutElement> FloatingSpace<W> {
     pub(super) fn ashd_center(&self, data: &Data) -> Point<f64, Logical> {
         match self.canvas {
             Some(transform) if !data.pinned => transform.plane_to_unscaled(data.center()),
+            _ => data.center(),
+        }
+    }
+
+    /// Keyboard focus in direction `dir` on the canvas, picking the window by vxwm's score (see
+    /// [`vxwm_focus_score`]) over the same centres the stock rule uses, taken on the plane (see
+    /// [`Self::ashd_plane_center`]), so the result does not depend on the zoom level. Pinned
+    /// windows take part at their on-screen centre as before.
+    ///
+    /// The lowest score wins. Exact ties go to the smaller lateral offset, and if that is equal
+    /// too, to the tile earlier in `self.tiles`. Returns whether the focus moved.
+    pub(super) fn ashd_focus_vxwm(&mut self, dir: FocusDir) -> bool {
+        let Some(active_id) = &self.active_window_id else {
+            return false;
+        };
+        let active_idx = self.idx_of(active_id).unwrap();
+        let center = self.ashd_plane_center(&self.data[active_idx]);
+
+        // (index, score, lateral) of the best candidate so far.
+        let mut best: Option<(usize, f64, f64)> = None;
+        for (idx, (tile, data)) in self.tiles.iter().zip(&self.data).enumerate() {
+            if tile.window().id() == active_id {
+                continue;
+            }
+            let other = self.ashd_plane_center(data);
+            let Some((score, lateral)) =
+                vxwm_focus_score(dir, other.x - center.x, other.y - center.y)
+            else {
+                continue;
+            };
+            let better = match best {
+                None => true,
+                Some((_, best_score, best_lateral)) => {
+                    score < best_score || (score == best_score && lateral < best_lateral)
+                }
+            };
+            if better {
+                best = Some((idx, score, lateral));
+            }
+        }
+
+        let Some((idx, _, _)) = best else {
+            return false;
+        };
+        let id = self.tiles[idx].window().id().clone();
+        self.activate_window(&id);
+        true
+    }
+
+    /// [`Self::ashd_center`] expressed in plane coordinates (the two differ by the constant view
+    /// offset, which cancels in differences). Unlike the unscaled view coordinates, differences of
+    /// plane centres of unpinned tiles are exact, so equal offsets compare equal.
+    fn ashd_plane_center(&self, data: &Data) -> Point<f64, Logical> {
+        match self.canvas {
+            Some(transform) if data.pinned => transform.unscaled_to_plane(data.center()),
             _ => data.center(),
         }
     }
