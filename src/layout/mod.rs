@@ -485,6 +485,10 @@ struct InteractiveMoveData<W: LayoutElement> {
     /// ashd: shift that makes the tile's edges meet a neighbour's edge over a canvas, in
     /// unzoomed units (scaled by the zoom the tile is drawn at). Zero elsewhere.
     pub(self) canvas_snap: Point<f64, Logical>,
+    /// ashd: where the pointer was when the move started, until it has gone far enough to
+    /// let snapping in (`None` from then on): a window that sits snapped to a neighbour
+    /// leaves smoothly instead of sticking and then jumping.
+    pub(self) canvas_snap_from: Option<Point<f64, Logical>>,
 }
 
 #[derive(Debug)]
@@ -4233,6 +4237,7 @@ impl<W: LayoutElement> Layout<W> {
                     workspace_config,
                     canvas_zoom: canvas::MoveZoom::default(), // ashd
                     canvas_snap: Point::from((0., 0.)),       // ashd
+                    canvas_snap_from: Some(pointer_pos_within_output), // ashd
                 };
                 // ashd: starts at the zoom of the workspace it is on, without animation.
                 data.canvas_zoom =
@@ -4300,7 +4305,18 @@ impl<W: LayoutElement> Layout<W> {
 
                 move_.pointer_pos_within_output = pointer_pos_within_output;
                 self.interactive_move_retarget_zoom(&mut move_); // ashd
-                move_.canvas_snap = self.interactive_move_canvas_snap(&move_); // ashd
+                // ashd: no snapping until the pointer has left where the move started.
+                if let Some(from) = move_.canvas_snap_from {
+                    let d = move_.pointer_pos_within_output - from;
+                    if d.x.hypot(d.y) > 2. * canvas::SNAP_DISTANCE {
+                        move_.canvas_snap_from = None;
+                    }
+                }
+                move_.canvas_snap = if move_.canvas_snap_from.is_none() {
+                    self.interactive_move_canvas_snap(&move_)
+                } else {
+                    Point::from((0., 0.))
+                };
 
                 self.interactive_move = Some(InteractiveMoveState::Moving(move_));
             }

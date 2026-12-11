@@ -1268,4 +1268,68 @@ fn snap_delta_meets_window_edges_only() {
     // Nothing else on the canvas.
     let d = snap_delta(r(5., 5., 10., 10.), &[], 12., 12.);
     assert_eq!((d.x, d.y), (0., 0.));
+    // Dragged across the other window (overlapping it): its edges do not pull.
+    let d = snap_delta(r(5., 3., 200., 200.), &other, 12., 12.);
+    assert_eq!((d.x, d.y), (0., 0.));
+}
+
+// ashd: on a panned, zoomed canvas a dragged window snaps to where its neighbour is drawn.
+#[test]
+fn interactive_move_snaps_to_the_drawn_neighbour() {
+    let mut layout = check_ops([
+        Op::AddOutput(1),
+        window(1),
+        window(2),
+        Op::ToggleWorkspaceMode,
+        Op::CompleteAnimations,
+        Op::CanvasPan(CanvasPanDirection::Right),
+        Op::CanvasPan(CanvasPanDirection::Down),
+        Op::CompleteAnimations,
+    ]);
+    let zoom = transform(&layout).zoom;
+    assert!(zoom < 1.);
+    assert!(transform(&layout).offset != Point::from((0., 0.)));
+    let gap = layout.options.layout.gaps * zoom;
+    let r1 = view_rect(&layout, 1);
+
+    let start = rect_center(view_rect(&layout, 2));
+    check_ops_on_layout(
+        &mut layout,
+        [
+            Op::InteractiveMoveBegin { window: 2, output_idx: 1, px: start.x, py: start.y },
+            Op::InteractiveMoveUpdate { window: 2, dx: 0., dy: 0., output_idx: 1, px: start.x + 1., py: start.y },
+            Op::CompleteAnimations,
+        ],
+    );
+    let raw = |layout: &Layout<TestWindow>| match &layout.interactive_move {
+        Some(InteractiveMoveState::Moving(move_)) => {
+            (move_.tile_render_location_unsnapped(zoom), move_.tile_render_location(zoom))
+        }
+        other => panic!("expected an ongoing move, got {other:?}"),
+    };
+    let (raw0, _) = raw(&layout);
+    // 5 px right of "one gap beside window 1", 3 px below its top, on screen
+    let dx = r1.loc.x + r1.size.w + gap + 5. - raw0.x;
+    let dy = r1.loc.y + 3. - raw0.y;
+    let (px, py) = (start.x + 1. + dx, start.y + dy);
+    // Next to where it started, snapping is not armed yet: the window follows the pointer.
+    check_ops_on_layout(
+        &mut layout,
+        [Op::InteractiveMoveUpdate { window: 2, dx: 3., dy: 0., output_idx: 1, px: start.x + 4., py: start.y }],
+    );
+    let (unsnapped, drawn) = raw(&layout);
+    assert_abs_diff_eq!(drawn.x, unsnapped.x, epsilon = 1.);
+    // Away and back: armed.
+    check_ops_on_layout(
+        &mut layout,
+        [
+            Op::InteractiveMoveUpdate { window: 2, dx: 300., dy: 300., output_idx: 1, px: start.x + 304., py: start.y + 300. },
+            Op::InteractiveMoveUpdate { window: 2, dx: 0., dy: 0., output_idx: 1, px, py },
+        ],
+    );
+    let (unsnapped, drawn) = raw(&layout);
+    assert_abs_diff_eq!(unsnapped.x, r1.loc.x + r1.size.w + gap + 5., epsilon = 0.5);
+    assert_abs_diff_eq!(drawn.x, r1.loc.x + r1.size.w + gap, epsilon = 1.);
+    assert_abs_diff_eq!(drawn.y, r1.loc.y, epsilon = 1.);
+    check_ops_on_layout(&mut layout, [Op::InteractiveMoveEnd { window: 2 }]);
 }

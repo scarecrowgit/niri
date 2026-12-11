@@ -1603,10 +1603,16 @@ them; checked in the nested session with Bibata-Modern-Ice, see
 
 While a window is moved interactively over a canvas (Mod+drag, title strip), its edges snap to
 the edges of the other windows on that canvas: flush with another window's left/right or
-top/bottom edge, or one layout `gaps` beside it. Each axis snaps on its own, within 12 logical
+top/bottom edge, or one layout `gaps` beside it. Each axis snaps on its own, within 8 logical
 px on screen (`canvas::SNAP_DISTANCE`), and only to windows that overlap it on the other axis
 (within the gap plus that distance). Windows are the only targets: never the grid, regions or
-the output. The shift is kept in unzoomed units in `InteractiveMoveData::canvas_snap` and added
+the output. Two things keep it from feeling jerky:
+
+- a window the dragged one overlaps (it is carried across it) does not pull at all;
+- snapping is off until the pointer is `2 × SNAP_DISTANCE` away from where the move started
+  (`InteractiveMoveData::canvas_snap_from`), so a window sitting snapped to a neighbour leaves
+  it smoothly instead of sticking and then jumping.
+ The shift is kept in unzoomed units in `InteractiveMoveData::canvas_snap` and added
 in `tile_render_location`, so drawing, hit-testing and the drop all use the snapped position.
 Off canvases and in the overview the shift is zero.
 
@@ -1619,7 +1625,7 @@ zoom 100 %) instead of the window, which felt like the window snapping somewhere
 | `src/layout/canvas.rs` | `SNAP_DISTANCE`, `snap_delta`, `Layout::interactive_move_canvas_snap` |
 | `src/layout/mod.rs` | `canvas_snap` field, `tile_render_location_unsnapped`, update in `interactive_move_update` |
 | `src/input/move_grab.rs` | clear `last_title_bar_click` when a move starts |
-| `src/layout/tests/canvas.rs` | `snap_delta_meets_window_edges_only` |
+| `src/layout/tests/canvas.rs` | `snap_delta_meets_window_edges_only`, `interactive_move_snaps_to_the_drawn_neighbour` |
 
 No config or IPC changes.
 

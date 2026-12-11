@@ -1057,13 +1057,14 @@ impl<W: LayoutElement> Layout<W> {
 }
 
 /// On-screen distance (logical px) within which a moved canvas window snaps to another window.
-pub const SNAP_DISTANCE: f64 = 12.;
+pub const SNAP_DISTANCE: f64 = 8.;
 
 /// Shift that snaps `moving` to the nearest edge of `others` on each axis (independently):
 /// left/right edges align with another rect's left/right edge, or sit `gap` beside it; the
 /// same for top/bottom. An axis snaps only to rects that overlap `moving` (within `gap` plus
-/// `dist`) on the other axis, so a window far above does not pull the x position. Zero on an
-/// axis with nothing within `dist`.
+/// `dist`) on the other axis, so a window far above does not pull the x position. Rects that
+/// `moving` overlaps (it is being dragged across them) do not pull at all. Zero on an axis
+/// with nothing within `dist`.
 pub fn snap_delta(
     moving: Rectangle<f64, Logical>,
     others: &[Rectangle<f64, Logical>],
@@ -1073,6 +1074,11 @@ pub fn snap_delta(
     let (l, t) = (moving.loc.x, moving.loc.y);
     let (r, b) = (l + moving.size.w, t + moving.size.h);
     let reach = gap + dist;
+    // Dragging a window over others must not catch on their edges.
+    let others: Vec<&Rectangle<f64, Logical>> = others
+        .iter()
+        .filter(|o| !(o.loc.x < r && l < o.loc.x + o.size.w && o.loc.y < b && t < o.loc.y + o.size.h))
+        .collect();
     let best = |cands: &mut dyn Iterator<Item = f64>| {
         cands
             .filter(|d| d.abs() <= dist)
