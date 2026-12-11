@@ -482,6 +482,9 @@ struct InteractiveMoveData<W: LayoutElement> {
     pub(self) workspace_config: Option<(WorkspaceId, niri_config::LayoutPart)>,
     /// ashd: zoom the tile is drawn at (the zoom of the canvas under the pointer, animated).
     pub(self) canvas_zoom: canvas::MoveZoom,
+    /// ashd: shift that makes the tile's edges meet a neighbour's edge over a canvas, in
+    /// unzoomed units (scaled by the zoom the tile is drawn at). Zero elsewhere.
+    pub(self) canvas_snap: Point<f64, Logical>,
 }
 
 #[derive(Debug)]
@@ -649,16 +652,22 @@ impl<W: LayoutElement> InteractiveMoveState<W> {
 }
 
 impl<W: LayoutElement> InteractiveMoveData<W> {
-    fn tile_render_location(&self, zoom: f64) -> Point<f64, Logical> {
-        let scale = Scale::from(self.output.current_scale().fractional_scale());
+    /// ashd: the render location before the canvas snap (what snapping is computed from).
+    fn tile_render_location_unsnapped(&self, zoom: f64) -> Point<f64, Logical> {
         let window_size = self.tile.window_size();
         let pointer_offset_within_window = Point::from((
             window_size.w * self.pointer_ratio_within_window.0,
             window_size.h * self.pointer_ratio_within_window.1,
         ));
-        let pos = self.pointer_pos_within_output
+        self.pointer_pos_within_output
             - (pointer_offset_within_window + self.tile.window_loc() - self.tile.render_offset())
-                .upscale(zoom);
+                .upscale(zoom)
+    }
+
+    fn tile_render_location(&self, zoom: f64) -> Point<f64, Logical> {
+        let scale = Scale::from(self.output.current_scale().fractional_scale());
+        // ashd: plus the canvas snap.
+        let pos = self.tile_render_location_unsnapped(zoom) + self.canvas_snap.upscale(zoom);
         // Round to physical pixels.
         pos.to_physical_precise_round(scale).to_logical(scale)
     }
@@ -4223,6 +4232,7 @@ impl<W: LayoutElement> Layout<W> {
                     output_config,
                     workspace_config,
                     canvas_zoom: canvas::MoveZoom::default(), // ashd
+                    canvas_snap: Point::from((0., 0.)),       // ashd
                 };
                 // ashd: starts at the zoom of the workspace it is on, without animation.
                 data.canvas_zoom =
@@ -4290,6 +4300,7 @@ impl<W: LayoutElement> Layout<W> {
 
                 move_.pointer_pos_within_output = pointer_pos_within_output;
                 self.interactive_move_retarget_zoom(&mut move_); // ashd
+                move_.canvas_snap = self.interactive_move_canvas_snap(&move_); // ashd
 
                 self.interactive_move = Some(InteractiveMoveState::Moving(move_));
             }

@@ -136,6 +136,14 @@ impl MoveGrab {
 
         self.gesture = GestureState::Move;
 
+        // ashd: a press that became a drag is not the first half of a title-bar double click
+        // (grabbing the title again right after a drop would otherwise fit the whole canvas
+        // instead of moving the window).
+        if let Some((_, mapped)) = data.niri.layout.windows().find(|(_, m)| m.window == self.window)
+        {
+            mapped.last_title_bar_click().set(None);
+        }
+
         if !self.start_data.is_touch() {
             data.niri
                 .cursor_manager

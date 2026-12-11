@@ -1598,3 +1598,27 @@ them; checked in the nested session with Bibata-Modern-Ice, see
 `wt/evidence-crisp/cursors/`). Tests: `canvas_cursor` unit tests, `src/tests/canvas_input.rs`
 (`canvas_cursors_follow_the_rule`, `canvas_cursor_only_on_canvases`).
 
+
+## Canvas: windows snap to windows
+
+While a window is moved interactively over a canvas (Mod+drag, title strip), its edges snap to
+the edges of the other windows on that canvas: flush with another window's left/right or
+top/bottom edge, or one layout `gaps` beside it. Each axis snaps on its own, within 12 logical
+px on screen (`canvas::SNAP_DISTANCE`), and only to windows that overlap it on the other axis
+(within the gap plus that distance). Windows are the only targets: never the grid, regions or
+the output. The shift is kept in unzoomed units in `InteractiveMoveData::canvas_snap` and added
+in `tile_render_location`, so drawing, hit-testing and the drop all use the snapped position.
+Off canvases and in the overview the shift is zero.
+
+A title-strip press that turns into a drag no longer counts as the first click of a double
+click: grabbing the title again right after a drop moved the whole canvas (double click = fit /
+zoom 100 %) instead of the window, which felt like the window snapping somewhere.
+
+| File | What |
+| --- | --- |
+| `src/layout/canvas.rs` | `SNAP_DISTANCE`, `snap_delta`, `Layout::interactive_move_canvas_snap` |
+| `src/layout/mod.rs` | `canvas_snap` field, `tile_render_location_unsnapped`, update in `interactive_move_update` |
+| `src/input/move_grab.rs` | clear `last_title_bar_click` when a move starts |
+| `src/layout/tests/canvas.rs` | `snap_delta_meets_window_edges_only` |
+
+No config or IPC changes.

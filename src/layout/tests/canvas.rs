@@ -1250,3 +1250,22 @@ fn tiles_keep_the_settled_zoom_during_a_zoom_animation() {
     layout.update_render_elements(None);
     assert_eq!(tile_zoom(&layout), Some(1.));
 }
+
+#[test]
+fn snap_delta_meets_window_edges_only() {
+    use crate::layout::canvas::snap_delta;
+    let r = |x: f64, y: f64, w: f64, h: f64| Rectangle::<f64, Logical>::new((x, y).into(), (w, h).into());
+    let other = [r(0., 0., 400., 300.)];
+    // 5 px right of "a gap beside": snaps left by 5 on x; top 3 px below the other's top: aligns.
+    let d = snap_delta(r(417., 3., 200., 200.), &other, 12., 12.);
+    assert_eq!((d.x, d.y), (-5., -3.));
+    // Far away from everything: no snap (the grid, regions and output are not targets).
+    let d = snap_delta(r(900., 900., 200., 200.), &other, 12., 12.);
+    assert_eq!((d.x, d.y), (0., 0.));
+    // Far below the other window: its x edges do not pull.
+    let d = snap_delta(r(405., 600., 200., 200.), &other, 12., 12.);
+    assert_eq!(d.x, 0.);
+    // Nothing else on the canvas.
+    let d = snap_delta(r(5., 5., 10., 10.), &[], 12., 12.);
+    assert_eq!((d.x, d.y), (0., 0.));
+}

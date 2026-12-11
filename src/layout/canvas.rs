@@ -995,6 +995,48 @@ impl<W: LayoutElement> Layout<W> {
         ));
     }
 
+    /// Shift (unzoomed units) that makes an interactively moved tile's edges meet the edges of
+    /// the other windows on the canvas under the pointer: flush with a window's edge, or a
+    /// layout gap beside it, within [`SNAP_DISTANCE`] on screen. Windows are the only snap
+    /// targets (not the grid, regions or the output). Zero off canvases and in the overview.
+    pub(super) fn interactive_move_canvas_snap(
+        &self,
+        move_: &InteractiveMoveData<W>,
+    ) -> Point<f64, Logical> {
+        let none = Point::from((0., 0.));
+        if self.overview_progress.is_some() {
+            return none;
+        }
+        let Some(mon) = self.monitor_for_output(&move_.output) else {
+            return none;
+        };
+        let (insert_ws, _) = mon.insert_position(move_.pointer_pos_within_output);
+        let InsertWorkspace::Existing(id) = insert_ws else {
+            return none;
+        };
+        let Some((ws, geo)) = mon.workspaces_with_render_geo().find(|(ws, _)| ws.id() == id) else {
+            return none;
+        };
+        if !ws.is_canvas() {
+            return none;
+        }
+        let zoom = ws.canvas_zoom();
+        if zoom <= 0. {
+            return none;
+        }
+        // Where the tile would be drawn without snapping, at the canvas zoom.
+        let mut raw = InteractiveMoveData::tile_render_location_unsnapped(move_, zoom);
+        raw -= geo.loc;
+        let moving = Rectangle::new(raw, move_.tile.tile_size().upscale(zoom));
+        let others: Vec<Rectangle<f64, Logical>> = ws
+            .tiles_with_render_positions()
+            .filter(|(_, _, visible)| *visible)
+            .map(|(tile, pos, _)| Rectangle::new(pos.upscale(zoom), tile.tile_size().upscale(zoom)))
+            .collect();
+        let gap = self.options.layout.gaps * zoom;
+        snap_delta(moving, &others, gap, SNAP_DISTANCE).downscale(zoom)
+    }
+
     /// Zoom of the workspace under the pointer of an interactive move (1 off canvases).
     pub(super) fn interactive_move_canvas_zoom_target(
         &self,
@@ -1012,6 +1054,40 @@ impl<W: LayoutElement> Layout<W> {
             .find(|ws| ws.id() == id)
             .map_or(1., |ws| ws.canvas_zoom())
     }
+}
+
+/// On-screen distance (logical px) within which a moved canvas window snaps to another window.
+pub const SNAP_DISTANCE: f64 = 12.;
+
+/// Shift that snaps `moving` to the nearest edge of `others` on each axis (independently):
+/// left/right edges align with another rect's left/right edge, or sit `gap` beside it; the
+/// same for top/bottom. An axis snaps only to rects that overlap `moving` (within `gap` plus
+/// `dist`) on the other axis, so a window far above does not pull the x position. Zero on an
+/// axis with nothing within `dist`.
+pub fn snap_delta(
+    moving: Rectangle<f64, Logical>,
+    others: &[Rectangle<f64, Logical>],
+    gap: f64,
+    dist: f64,
+) -> Point<f64, Logical> {
+    let (l, t) = (moving.loc.x, moving.loc.y);
+    let (r, b) = (l + moving.size.w, t + moving.size.h);
+    let reach = gap + dist;
+    let best = |cands: &mut dyn Iterator<Item = f64>| {
+        cands
+            .filter(|d| d.abs() <= dist)
+            .min_by(|a, b| a.abs().total_cmp(&b.abs()))
+            .unwrap_or(0.)
+    };
+    let dx = best(&mut others.iter().filter(|o| o.loc.y - reach < b && t < o.loc.y + o.size.h + reach).flat_map(|o| {
+        let (ol, or) = (o.loc.x, o.loc.x + o.size.w);
+        [ol - l, or - r, or + gap - l, ol - gap - r]
+    }));
+    let dy = best(&mut others.iter().filter(|o| o.loc.x - reach < r && l < o.loc.x + o.size.w + reach).flat_map(|o| {
+        let (ot, ob) = (o.loc.y, o.loc.y + o.size.h);
+        [ot - t, ob - b, ob + gap - t, ot - gap - b]
+    }));
+    Point::from((dx, dy))
 }
 
 /// ashd: zoom of an interactively moved tile, animated when it moves between workspaces with
