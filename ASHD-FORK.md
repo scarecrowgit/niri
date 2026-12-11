@@ -1622,3 +1622,13 @@ zoom 100 %) instead of the window, which felt like the window snapping somewhere
 | `src/layout/tests/canvas.rs` | `snap_delta_meets_window_edges_only` |
 
 No config or IPC changes.
+
+## `open-maximized-to-edges false` refuses late maximize requests too
+
+Upstream applies the rule only to a maximize request made before the window's first commit.
+Firefox/Zen (GTK restoring `sizemode=maximized`) and Electron apps ask a moment later — after
+the initial configure, or just after mapping — and were maximized to the edges anyway, under
+the shell's header and bar. With the rule set to `false`, `maximize_request` now ignores the
+request in those states as well and only sends a configure with the unchanged state.
+Maximizing with binds (`maximize-window-to-edges`) is unaffected; unmaximize requests are
+honoured as before.

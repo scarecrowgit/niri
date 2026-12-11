@@ -39,7 +39,7 @@ use tracing::field::Empty;
 use crate::input::move_grab::MoveGrab;
 use crate::input::resize_grab::ResizeGrab;
 use crate::input::{AnyStartData, DOUBLE_CLICK_TIME};
-use crate::layout::ActivateWindow;
+use crate::layout::{ActivateWindow, LayoutElement as _};
 use crate::niri::{CastTarget, PopupGrabState, State};
 use crate::utils::transaction::Transaction;
 use crate::utils::{
@@ -486,6 +486,14 @@ impl XdgShellHandler for State {
             // changes.
             mapped.set_needs_configure();
 
+            // ashd: `open-maximized-to-edges false` refuses the client's maximize at any time,
+            // not only before the first commit (Firefox/Zen and Electron restore "maximized"
+            // a moment after their initial configure, or right after mapping). The configure
+            // above tells the client it stayed unmaximized; binds still maximize.
+            if mapped.rules().open_maximized_to_edges == Some(false) {
+                return;
+            }
+
             let window = mapped.window.clone();
             self.niri.layout.set_maximized(&window, true);
         } else if let Some(unmapped) = self.niri.unmapped_windows.get_mut(toplevel.wl_surface()) {
@@ -496,6 +504,12 @@ impl XdgShellHandler for State {
                     *wants_maximized = true;
 
                     // The required configure will be the initial configure.
+                }
+                InitialConfigureState::Configured { rules, .. }
+                    if rules.open_maximized_to_edges == Some(false) =>
+                {
+                    // ashd: see above; answer with the unchanged state.
+                    toplevel.send_configure();
                 }
                 InitialConfigureState::Configured {
                     rules,

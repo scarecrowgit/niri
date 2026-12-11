@@ -891,3 +891,46 @@ post-map configures:
     let _guard = settings.bind_to_scope();
     assert_snapshot!(snapshot);
 }
+
+// ashd: `open-maximized-to-edges false` also refuses a maximize request that comes after the
+// initial configure (Firefox/Zen, Electron) or after mapping.
+#[test]
+fn open_maximized_to_edges_false_refuses_late_requests() {
+    for (rule, late_after_map) in [(true, false), (true, true), (false, true)] {
+        let config = if rule {
+            "window-rule { open-maximized-to-edges false; }"
+        } else {
+            ""
+        };
+        let config = Config::parse_mem(config).unwrap();
+        let mut f = Fixture::with_config(config);
+        f.add_output(1, (1920, 1080));
+
+        let id = f.add_client();
+        let window = f.client(id).create_window();
+        let surface = window.surface.clone();
+        window.commit();
+        f.roundtrip(id);
+
+        let window = f.client(id).window(&surface);
+        if late_after_map {
+            window.attach_new_buffer();
+            window.ack_last_and_commit();
+            f.double_roundtrip(id);
+        }
+        let _ = f.client(id).window(&surface).recent_configures();
+
+        // after the initial configure (and, in the second case, after mapping)
+        f.client(id).window(&surface).set_maximized();
+        f.client(id).window(&surface).commit();
+        f.double_roundtrip(id);
+
+        let configures = f.client(id).window(&surface).format_recent_configures();
+        assert!(!configures.is_empty(), "rule {rule}, after map {late_after_map}: no configure");
+        assert_eq!(
+            configures.contains("Maximized"),
+            !rule,
+            "rule {rule}, after map {late_after_map}: {configures}"
+        );
+    }
+}
