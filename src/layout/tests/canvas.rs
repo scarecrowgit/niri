@@ -959,6 +959,74 @@ fn pan_gesture_follows_pointer_and_glides() {
 }
 
 #[test]
+fn pan_glide_only_slows_down() {
+    // No windows needed: this is about the view alone.
+    let mut layout = check_ops([
+        Op::AddOutput(1),
+        Op::ToggleWorkspaceMode,
+        Op::CompleteAnimations,
+    ]);
+    let ms = Duration::from_millis;
+    let zoom = transform(&layout).zoom;
+    let ws_id = ws(&layout).id();
+
+    // Drag at 20 view px per 10 ms (2000 px/s) and let go while still moving.
+    assert!(layout.canvas_pan_gesture_begin(ws_id, false));
+    for i in 1..=5 {
+        layout.canvas_pan_gesture_update(Point::from((-20., 0.)), ms(10 * i), false);
+    }
+    let released = transform(&layout);
+    layout.canvas_pan_gesture_end(Some(ms(52)), Some(false));
+    assert!(ws(&layout).canvas_view().unwrap().is_animating());
+    assert_eq!(transform(&layout), released, "the glide starts where the drag stopped");
+
+    // Every frame moves on in the drag direction, never faster than the frame before: no lurch
+    // forward after the release and no spring-back at the end.
+    let frame = 0.016;
+    let mut prev = released.offset.x;
+    let mut prev_speed = f64::INFINITY;
+    let mut first_speed = None;
+    for _ in 0..400 {
+        check_ops_on_layout(&mut layout, [Op::AdvanceAnimations { msec_delta: 16 }]);
+        let t = transform(&layout);
+        assert_eq!(t.offset.y, released.offset.y);
+        assert_eq!(t.zoom, zoom);
+        let speed = (prev - t.offset.x) / frame;
+        assert!(speed >= 0., "the view never backs up ({speed})");
+        // (The glide settles its last 0.1 px in one step when it ends.)
+        let settling = (prev - t.offset.x) * zoom < 0.2;
+        assert!(
+            speed <= prev_speed + 1e-6 || settling,
+            "the view only slows down ({prev_speed} → {speed})"
+        );
+        first_speed.get_or_insert(speed);
+        prev_speed = speed;
+        prev = t.offset.x;
+        if !ws(&layout).canvas_view().unwrap().is_animating() {
+            break;
+        }
+    }
+    assert!(!ws(&layout).canvas_view().unwrap().is_animating());
+    // It carries on at about the release speed (2000 view px/s; the tracker measures a bit
+    // more) rather than starting slow and speeding up.
+    let first_speed = first_speed.unwrap() * zoom;
+    assert!((1500.0..=2600.).contains(&first_speed), "{first_speed}");
+    // About a third of a second's worth of the release speed.
+    let glided = (released.offset.x - prev) * zoom;
+    assert!((500.0..=1000.).contains(&glided), "{glided}");
+
+    // Stopping for a moment (shorter than the tracker's 150 ms memory) before letting go stays.
+    assert!(layout.canvas_pan_gesture_begin(ws_id, false));
+    for i in 1..=5 {
+        layout.canvas_pan_gesture_update(Point::from((-20., 0.)), ms(1000 + 10 * i), false);
+    }
+    let before = transform(&layout);
+    layout.canvas_pan_gesture_end(Some(ms(1130)), Some(false));
+    assert!(!ws(&layout).canvas_view().unwrap().is_animating());
+    assert_eq!(transform(&layout), before);
+}
+
+#[test]
 fn touchpad_pan_gesture_is_normalized() {
     let mut layout = check_ops([
         Op::AddOutput(1),

@@ -510,10 +510,14 @@ Real pointer input to windows at any canvas zoom, mouse/touchpad pan and zoom.
   canvas 1:1 with the pointer (plane delta = view delta / zoom, f64, no rounding). Relative
   motion is preferred and the pointer wraps around the output edges in both axes, like the stock
   Mod+MMB view-offset gesture. On release the view glides with the release velocity: two
-  `SwipeTracker`s (x, y) measure it, a zero-delta sample at the release time drops stale history
-  (holding still before releasing does not glide), the glide distance is the tracker's projected
-  end position (touchpad deceleration), and the pan spring starts with the release velocity
-  (`CanvasView::glide`). No glide while a zoom animation runs, or with the pan animation `off`.
+  `SwipeTracker`s (x, y) measure it, and the view decelerates exponentially from it
+  (`Animation::decelerate`, niri's touchpad rate 0.997/ms, so about a third of a second's worth
+  of the release speed; `CanvasView::glide`). It used to be the pan spring started at the
+  release velocity, but that velocity is far below the spring's own (stiffness 500 → ω ≈ 22/s
+  vs ~3/s), so the view sped up to ~2.7× the hand's speed right after letting go. A release
+  more than `GLIDE_REST` (50 ms) after the last motion does not glide at all: the tracker keeps
+  150 ms of history, so stopping and then letting go used to drift on. No glide while a zoom
+  animation runs, or with the pan animation `off`.
 - **Touchpad**: on a canvas workspace the horizontal 3-finger swipe (the one that scrolls the
   strip) pans the canvas in 2D (both axes, `working-area width / 1200` view px per unit like the
   strip gesture), with the same glide on release (none if libinput cancels the gesture). The
@@ -575,7 +579,7 @@ binds {
 `canvas_zoom_gesture_begin(ws_id)`, `canvas_zoom_gesture_update(scale, Option<anchor>)`,
 `canvas_zoom_gesture_end()` (updates/ends return `None` when no such gesture is ongoing, else the
 output to redraw). `Workspace`: the same per workspace plus `has_canvas_pan_gesture`,
-`has_canvas_zoom_gesture`. `CanvasView`: `glide(clock, plane_delta, plane_speed, focus, cfg)`,
+`has_canvas_zoom_gesture`. `CanvasView`: `glide(clock, plane_velocity, focus, cfg)`,
 `pan_by_plane(delta)`. `Niri::canvas_under_cursor()`, `Niri::pointer_over_top_layer()`,
 `PointContents::{scaled_input_zoom, without_scaled_input}`.
 

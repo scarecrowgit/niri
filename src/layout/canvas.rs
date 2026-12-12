@@ -307,23 +307,50 @@ impl CanvasView {
         }
     }
 
-    /// Continues a released pan gesture: glides by `plane_delta` starting at `plane_speed`
-    /// plane pixels per second along it. Does nothing while animating or with animations off.
+    /// Continues a released pan gesture moving at `plane_velocity` (plane pixels per second):
+    /// the view decelerates exponentially from that speed to a halt, like niri's touchpad
+    /// swipes. Not a spring: a spring started at the release speed first speeds up towards its
+    /// target, which shows as a lurch right after letting go. Does nothing while animating or
+    /// with pan animations off.
     pub fn glide(
         &mut self,
         clock: &Clock,
-        plane_delta: Point<f64, Logical>,
-        plane_speed: f64,
+        plane_velocity: Point<f64, Logical>,
         focus: Point<f64, Logical>,
         pan_config: niri_config::Animation,
     ) {
-        let dist = plane_delta.x.hypot(plane_delta.y);
-        if self.anim.is_some() || pan_config.off || dist < 1e-6 || !plane_speed.is_finite() {
+        let speed = plane_velocity.x.hypot(plane_velocity.y);
+        if self.anim.is_some() || pan_config.off || !speed.is_finite() {
             return;
         }
-        let target = CanvasTransform::new(self.current.offset + plane_delta, self.current.zoom);
-        let velocity = plane_speed / dist;
-        self.animate_to_with_velocity(clock, target, focus, velocity, pan_config, pan_config);
+        // value(t) = v (rate^(1000 t) - 1) / coeff, which ends at -v / coeff.
+        let coeff = 1000. * GLIDE_DECELERATION.ln();
+        let dist = -speed / coeff;
+        if dist < GLIDE_MIN_DISTANCE {
+            return;
+        }
+        let current = self.current;
+        let target = CanvasTransform::new(
+            current.offset + plane_velocity.upscale(-1. / coeff),
+            current.zoom,
+        );
+        // Progress 0 → 1 at -coeff per second ends exactly at 1.
+        let pan = Animation::decelerate(
+            clock.clone(),
+            0.,
+            -coeff,
+            GLIDE_DECELERATION,
+            GLIDE_THRESHOLD / dist,
+        );
+        self.target = target;
+        self.anim = Some(ViewAnimation {
+            focus,
+            from_plane: current.view_to_plane(focus),
+            to_plane: target.view_to_plane(focus),
+            pan: Some(pan),
+            zoom: None,
+        });
+        self.advance();
     }
 
     /// Moves the view by `delta` plane pixels right away, keeping any ongoing animation (the
@@ -631,7 +658,19 @@ pub struct CanvasPanGesture {
     pub(super) is_touchpad: bool,
     /// Factor from gesture units to view pixels.
     pub(super) norm_factor: f64,
+    /// Time of the last update that moved the view.
+    pub(super) last_motion: Option<Duration>,
 }
+
+/// Deceleration per millisecond of the glide after a released pan gesture (niri's touchpad
+/// swipe value): the glide covers about a third of a second's worth of the release speed.
+const GLIDE_DECELERATION: f64 = 0.997;
+/// The glide ends this close to its target (plane pixels).
+const GLIDE_THRESHOLD: f64 = 0.1;
+/// Shorter glides are skipped (plane pixels).
+const GLIDE_MIN_DISTANCE: f64 = 1.;
+/// A gesture released after resting this long does not glide.
+pub const GLIDE_REST: Duration = Duration::from_millis(50);
 
 /// Touchpad swipe distance that pans the canvas by one working area width, like the scrolling
 /// view-offset gesture.

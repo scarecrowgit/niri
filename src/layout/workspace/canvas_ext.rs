@@ -22,7 +22,7 @@ use crate::animation::Animation;
 use crate::input::swipe_tracker::SwipeTracker;
 use crate::layout::canvas::{
     bounding_box, compensated_frame_width, fit_transform, next_zoom_step, push_to_contain,
-    rect_center, zoom_by_target, CanvasMemory, CanvasPanDirection, CanvasPanGesture,
+    rect_center, zoom_by_target, CanvasMemory, CanvasPanDirection, CanvasPanGesture, GLIDE_REST,
     CanvasTransform, CanvasView, ModeSwitch, CANVAS_CASCADE_STEP, CANVAS_EDGE_PUSH_MARGIN,
     CANVAS_FIT_PADDING, CANVAS_TOUCHPAD_GESTURE_MOVEMENT,
 };
@@ -1231,6 +1231,7 @@ impl<W: LayoutElement> Workspace<W> {
             tracker_y: SwipeTracker::new(),
             is_touchpad,
             norm_factor,
+            last_motion: None,
         });
         self.sync_canvas();
         true
@@ -1252,6 +1253,9 @@ impl<W: LayoutElement> Workspace<W> {
         }
         gesture.tracker_x.push(delta.x, timestamp);
         gesture.tracker_y.push(delta.y, timestamp);
+        if delta.x != 0. || delta.y != 0. {
+            gesture.last_motion = Some(timestamp);
+        }
         let view_delta = delta.upscale(gesture.norm_factor);
 
         let zoom = self.canvas.view.current().zoom;
@@ -1270,30 +1274,30 @@ impl<W: LayoutElement> Workspace<W> {
             return true;
         };
 
-        // Drop history older than the release, so that holding still before releasing does
-        // not glide.
+        // Resting before the release means "stop here": the tracker would still remember up to
+        // 150 ms of motion and glide off after the pointer had stopped.
+        let rested = gesture
+            .last_motion
+            .is_none_or(|t| timestamp.saturating_sub(t) > GLIDE_REST);
+        if rested {
+            return true;
+        }
+
+        // Count the time since the last motion as standing still.
         gesture.tracker_x.push(0., timestamp);
         gesture.tracker_y.push(0., timestamp);
 
-        let norm = gesture.norm_factor;
-        let velocity = Point::<f64, Logical>::from((
+        let zoom = self.canvas.view.current().zoom;
+        let plane_velocity = Point::<f64, Logical>::from((
             gesture.tracker_x.velocity(),
             gesture.tracker_y.velocity(),
         ))
-        .upscale(norm);
-        let glide = Point::<f64, Logical>::from((
-            gesture.tracker_x.projected_end_pos() - gesture.tracker_x.pos(),
-            gesture.tracker_y.projected_end_pos() - gesture.tracker_y.pos(),
-        ))
-        .upscale(norm);
-
-        let zoom = self.canvas.view.current().zoom;
-        let speed = velocity.x.hypot(velocity.y) / zoom;
+        .upscale(gesture.norm_factor / zoom);
         let pan = self.options.animations.canvas_pan.0;
         let focus = rect_center(self.working_area);
         self.canvas
             .view
-            .glide(&self.clock, glide.downscale(zoom), speed, focus, pan);
+            .glide(&self.clock, plane_velocity, focus, pan);
         self.sync_canvas();
         true
     }
