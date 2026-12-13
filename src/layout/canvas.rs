@@ -671,6 +671,26 @@ const GLIDE_THRESHOLD: f64 = 0.1;
 const GLIDE_MIN_DISTANCE: f64 = 1.;
 /// A gesture released after resting this long does not glide.
 pub const GLIDE_REST: Duration = Duration::from_millis(50);
+/// The release velocity is the motion of this long before the release
+/// ([`SwipeTracker::velocity_before`]) ...
+pub const GLIDE_WINDOW: Duration = Duration::from_millis(80);
+/// ... over at least this long, so that a nudge of a few events does not read as a fling.
+pub const GLIDE_MIN_SPAN: Duration = Duration::from_millis(40);
+/// Releases up to this speed (view pixels per second) stop in place; above it the glide ramps
+/// up to the full release speed at twice this ([`glide_velocity`]).
+pub const GLIDE_MIN_SPEED: f64 = 500.;
+
+/// Velocity a released pan glides on with, from the release velocity (view pixels per second):
+/// none up to [`GLIDE_MIN_SPEED`], the full velocity from twice that, linear in between. Precise
+/// slow drags stop where they are let go; flings keep their speed.
+pub fn glide_velocity(release: Point<f64, Logical>) -> Point<f64, Logical> {
+    let speed = release.x.hypot(release.y);
+    if !speed.is_finite() {
+        return Point::from((0., 0.));
+    }
+    let k = ((speed - GLIDE_MIN_SPEED) / GLIDE_MIN_SPEED).clamp(0., 1.);
+    release.upscale(k)
+}
 
 /// Touchpad swipe distance that pans the canvas by one working area width, like the scrolling
 /// view-offset gesture.
@@ -1189,6 +1209,16 @@ mod tests {
     fn assert_pt_eq(a: Point<f64, Logical>, b: Point<f64, Logical>) {
         assert_abs_diff_eq!(a.x, b.x, epsilon = 1e-9);
         assert_abs_diff_eq!(a.y, b.y, epsilon = 1e-9);
+    }
+
+    #[test]
+    fn glide_velocity_ramps_from_the_minimum_speed() {
+        assert_pt_eq(glide_velocity(pt(300., 400.)), pt(0., 0.));
+        assert_pt_eq(glide_velocity(pt(GLIDE_MIN_SPEED, 0.)), pt(0., 0.));
+        assert_pt_eq(glide_velocity(pt(0., -750.)), pt(0., -375.));
+        assert_pt_eq(glide_velocity(pt(1000., 0.)), pt(1000., 0.));
+        assert_pt_eq(glide_velocity(pt(3000., 4000.)), pt(3000., 4000.));
+        assert_pt_eq(glide_velocity(pt(f64::NAN, 1.)), pt(0., 0.));
     }
 
     #[test]

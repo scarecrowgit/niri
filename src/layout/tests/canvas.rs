@@ -1027,6 +1027,38 @@ fn pan_glide_only_slows_down() {
 }
 
 #[test]
+fn pan_nudges_and_slow_drags_stop_where_released() {
+    let mut layout = check_ops([
+        Op::AddOutput(1),
+        Op::ToggleWorkspaceMode,
+        Op::CompleteAnimations,
+    ]);
+    let ms = Duration::from_millis;
+    let ws_id = ws(&layout).id();
+
+    // A nudge of a 1000 Hz mouse: 7 px in three events, let go 2 ms later. It used to read as
+    // 1400 px/s and throw the view about 470 px further.
+    assert!(layout.canvas_pan_gesture_begin(ws_id, false));
+    for (i, dx) in [2., 3., 2.].into_iter().enumerate() {
+        layout.canvas_pan_gesture_update(Point::from((-dx, 0.)), ms(100 + i as u64), false);
+    }
+    let before = transform(&layout);
+    layout.canvas_pan_gesture_end(Some(ms(104)), Some(false));
+    assert!(!ws(&layout).canvas_view().unwrap().is_animating());
+    assert_eq!(transform(&layout), before);
+
+    // A slow, steady drag (400 px/s, a 1000 Hz mouse) released while moving stays put too.
+    assert!(layout.canvas_pan_gesture_begin(ws_id, false));
+    for i in 1..=300 {
+        layout.canvas_pan_gesture_update(Point::from((-0.4, 0.)), ms(1000 + i), false);
+    }
+    let before = transform(&layout);
+    layout.canvas_pan_gesture_end(Some(ms(1301)), Some(false));
+    assert!(!ws(&layout).canvas_view().unwrap().is_animating());
+    assert_eq!(transform(&layout), before);
+}
+
+#[test]
 fn touchpad_pan_gesture_is_normalized() {
     let mut layout = check_ops([
         Op::AddOutput(1),

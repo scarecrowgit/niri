@@ -23,6 +23,7 @@ use crate::input::swipe_tracker::SwipeTracker;
 use crate::layout::canvas::{
     bounding_box, compensated_frame_width, fit_transform, next_zoom_step, push_to_contain,
     rect_center, zoom_by_target, CanvasMemory, CanvasPanDirection, CanvasPanGesture, GLIDE_REST,
+    glide_velocity, GLIDE_MIN_SPAN, GLIDE_WINDOW,
     CanvasTransform, CanvasView, ModeSwitch, CANVAS_CASCADE_STEP, CANVAS_EDGE_PUSH_MARGIN,
     CANVAS_FIT_PADDING, CANVAS_TOUCHPAD_GESTURE_MOVEMENT,
 };
@@ -1267,7 +1268,7 @@ impl<W: LayoutElement> Workspace<W> {
     /// Ends the pan gesture. With a release `timestamp` the view glides on with the release
     /// velocity; without one it stays where it is.
     pub fn canvas_pan_gesture_end(&mut self, timestamp: Option<Duration>) -> bool {
-        let Some(mut gesture) = self.canvas.pan_gesture.take() else {
+        let Some(gesture) = self.canvas.pan_gesture.take() else {
             return false;
         };
         let Some(timestamp) = timestamp else {
@@ -1283,16 +1284,19 @@ impl<W: LayoutElement> Workspace<W> {
             return true;
         }
 
-        // Count the time since the last motion as standing still.
-        gesture.tracker_x.push(0., timestamp);
-        gesture.tracker_y.push(0., timestamp);
-
-        let zoom = self.canvas.view.current().zoom;
-        let plane_velocity = Point::<f64, Logical>::from((
-            gesture.tracker_x.velocity(),
-            gesture.tracker_y.velocity(),
+        // The motion of the last moments before the release, as view pixels per second (the
+        // time since the last motion counts as standing still).
+        let release = Point::<f64, Logical>::from((
+            gesture
+                .tracker_x
+                .velocity_before(timestamp, GLIDE_WINDOW, GLIDE_MIN_SPAN),
+            gesture
+                .tracker_y
+                .velocity_before(timestamp, GLIDE_WINDOW, GLIDE_MIN_SPAN),
         ))
-        .upscale(gesture.norm_factor / zoom);
+        .upscale(gesture.norm_factor);
+        let zoom = self.canvas.view.current().zoom;
+        let plane_velocity = glide_velocity(release).downscale(zoom);
         let pan = self.options.animations.canvas_pan.0;
         let focus = rect_center(self.working_area);
         self.canvas
