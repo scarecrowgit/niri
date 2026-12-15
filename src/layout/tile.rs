@@ -539,7 +539,11 @@ impl<W: LayoutElement> Tile<W> {
     }
 
     pub fn are_animations_ongoing(&self) -> bool {
-        self.are_transitions_ongoing() || self.window.rules().baba_is_float == Some(true)
+        self.are_transitions_ongoing()
+            || self.window.rules().baba_is_float == Some(true)
+            // ashd: a spinning ring/border gradient (ring_spin).
+            || self.focus_ring.is_spinning()
+            || self.border.is_spinning()
     }
 
     pub fn are_transitions_ongoing(&self) -> bool {

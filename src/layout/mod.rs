@@ -87,6 +87,7 @@ pub mod fullscreen_ws;
 pub mod insert_hint_element;
 pub mod monitor;
 pub mod opening_window;
+pub mod ring_spin; // ashd
 pub mod scratch; // ashd
 pub mod scrolling;
 pub mod shadow;

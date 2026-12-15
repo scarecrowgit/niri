@@ -22,6 +22,8 @@ pub struct FocusRing {
     thicken_corners: bool,
     /// ashd: gap between the window and the ring used by the last update.
     gap: f64,
+    /// ashd: the last update drew a spinning active gradient ([`super::ring_spin`]).
+    spinning: bool,
 }
 
 niri_render_elements! {
@@ -44,6 +46,7 @@ impl FocusRing {
             config,
             thicken_corners: true,
             gap: 0.,
+            spinning: false,
         }
     }
 
@@ -126,6 +129,15 @@ impl FocusRing {
         };
 
         self.use_border_shader = radius != CornerRadius::default() || gradient.is_some();
+
+        // ashd: the active gradient may turn slowly (NIRI_RING_SPIN).
+        self.spinning =
+            is_active && !is_urgent && gradient.is_some() && super::ring_spin::enabled();
+        let spin = if self.spinning {
+            super::ring_spin::angle_offset()
+        } else {
+            0.
+        };
 
         // Set the defaults for solid color + rounded corners.
         let gradient = gradient.unwrap_or_else(|| Gradient::from(color));
@@ -219,7 +231,7 @@ impl FocusRing {
                     gradient.in_,
                     gradient.from,
                     gradient.to,
-                    ((gradient.angle as f32) - 90.).to_radians(),
+                    ((gradient.angle as f32) - 90. + spin).to_radians(),
                     Rectangle::new(full_rect.loc - loc, full_rect.size),
                     rounded_corner_border_width,
                     radius,
@@ -238,7 +250,7 @@ impl FocusRing {
                 gradient.in_,
                 gradient.from,
                 gradient.to,
-                ((gradient.angle as f32) - 90.).to_radians(),
+                ((gradient.angle as f32) - 90. + spin).to_radians(),
                 Rectangle::new(full_rect.loc - self.locations[0], full_rect.size),
                 rounded_corner_border_width,
                 radius,
@@ -299,6 +311,11 @@ impl FocusRing {
 
     pub fn is_off(&self) -> bool {
         self.config.off
+    }
+
+    /// ashd: the ring shows a spinning gradient: its tile needs a frame every refresh.
+    pub fn is_spinning(&self) -> bool {
+        self.spinning && !self.config.off
     }
 
     pub fn set_thicken_corners(&mut self, value: bool) {
