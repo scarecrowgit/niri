@@ -11,7 +11,9 @@ use wayland_client::protocol::wl_surface::WlSurface;
 
 use super::*;
 use crate::input::gesture_ext::{TouchMode, TouchVerdict};
-use crate::tests::test_input_backend::{TestGestureEvent, TestInputBackend, TestKeyboardKeyEvent};
+use crate::tests::test_input_backend::{
+    TestGestureEvent, TestInputBackend, TestKeyboardKeyEvent, TestTouchEvent,
+};
 
 const OUTPUT_SIZE: (u16, u16) = (1920, 1080);
 
@@ -162,15 +164,23 @@ fn touchpad_four_finger_swipes_overview_and_workspaces() {
         let (mut f, id, _) = set_up(mode);
         move_pointer(&mut f, id, PLANE);
 
-        // Up: no bind, so niri's own overview opens; down closes it. Nothing else starts.
+        // Up: no bind, so niri's own overview follows the fingers; down closes it. Nothing else
+        // starts.
         f.niri_state()
             .touchpad_swipe_decide_with(4, 1., -20., false, InputTime::now());
-        assert!(f.niri().layout.is_overview_open(), "{mode}");
-        assert!(f.niri().gesture_swipe_swallow);
-        assert!(f.niri().layout.workspace_switch_gesture_end(None).is_none());
+        assert!(!f.niri().gesture_swipe_swallow);
+        let layout = &mut f.niri().layout;
+        assert!(layout.workspace_switch_gesture_end(None).is_none());
+        assert_eq!(layout.overview_gesture_update(300., ms(10)), Some(true));
+        assert!(layout.overview_gesture_end());
+        assert!(layout.is_overview_open(), "{mode}");
         f.niri_state()
             .touchpad_swipe_decide_with(4, -1., 20., false, InputTime::now());
-        assert!(!f.niri().layout.is_overview_open(), "{mode}");
+        assert!(!f.niri().gesture_swipe_swallow);
+        let layout = &mut f.niri().layout;
+        assert_eq!(layout.overview_gesture_update(-300., ms(20)), Some(true));
+        assert!(layout.overview_gesture_end());
+        assert!(!layout.is_overview_open(), "{mode}");
 
         // Left / right: the workspace switch, fed from the horizontal movement.
         f.niri_state()
@@ -711,20 +721,37 @@ fn gesture(t: u64, fingers: u32, dx: f64, dy: f64, scale: f64) -> TestGestureEve
     }
 }
 
-/// A touchpad swipe through the input handlers: `n` updates of (`dx`, `dy`).
-fn touchpad_swipe(f: &mut Fixture, fingers: u32, n: u32, dx: f64, dy: f64) {
-    let state = f.niri_state();
-    state.process_input_event(InputEvent::<TestInputBackend>::GestureSwipeBegin {
-        event: gesture(0, fingers, 0., 0., 1.),
-    });
-    for i in 1..=n {
-        state.process_input_event(InputEvent::<TestInputBackend>::GestureSwipeUpdate {
+/// Lands `fingers` on the touchpad, through the input handlers (at time 0).
+fn touchpad_swipe_begin(f: &mut Fixture, fingers: u32) {
+    f.niri_state()
+        .process_input_event(InputEvent::<TestInputBackend>::GestureSwipeBegin {
+            event: gesture(0, fingers, 0., 0., 1.),
+        });
+}
+
+/// Update number `i` (from 1, every 8 ms) of a touchpad swipe through the input handlers.
+fn touchpad_swipe_update(f: &mut Fixture, i: u32, fingers: u32, dx: f64, dy: f64) {
+    f.niri_state()
+        .process_input_event(InputEvent::<TestInputBackend>::GestureSwipeUpdate {
             event: gesture(u64::from(i) * 8, fingers, dx, dy, 1.),
         });
+}
+
+/// Lifts the fingers of a touchpad swipe instead of its update number `i`.
+fn touchpad_swipe_end(f: &mut Fixture, i: u32, fingers: u32) {
+    f.niri_state()
+        .process_input_event(InputEvent::<TestInputBackend>::GestureSwipeEnd {
+            event: gesture(u64::from(i) * 8, fingers, 0., 0., 1.),
+        });
+}
+
+/// A touchpad swipe through the input handlers: `n` updates of (`dx`, `dy`).
+fn touchpad_swipe(f: &mut Fixture, fingers: u32, n: u32, dx: f64, dy: f64) {
+    touchpad_swipe_begin(f, fingers);
+    for i in 1..=n {
+        touchpad_swipe_update(f, i, fingers, dx, dy);
     }
-    state.process_input_event(InputEvent::<TestInputBackend>::GestureSwipeEnd {
-        event: gesture(u64::from(n + 1) * 8, fingers, 0., 0., 1.),
-    });
+    touchpad_swipe_end(f, n + 1, fingers);
 }
 
 /// A touchpad pinch through the input handlers, through the given scales; with a client, a
@@ -792,6 +819,245 @@ fn touchpad_four_finger_swipes_without_binds_use_niri_overview() {
     assert!(!f.niri().layout.is_overview_open());
     // A canvas did not pan meanwhile.
     assert!(f.niri().layout.canvas_pan_gesture_end(None, None).is_none());
+}
+
+/// How far the overview is open on the output: 0 closed, 1 open.
+fn overview_progress(f: &mut Fixture) -> f64 {
+    let output = f.niri_output(1);
+    f.niri()
+        .layout
+        .monitor_for_output(&output)
+        .unwrap()
+        .overview_progress_value()
+        .unwrap_or(0.)
+}
+
+/// Swipe distance from the closed to the open overview (`OVERVIEW_GESTURE_MOVEMENT`).
+const OVERVIEW_SWIPE: f64 = 300.;
+
+#[track_caller]
+fn assert_progress(f: &mut Fixture, expected: f64) {
+    let progress = overview_progress(f);
+    assert!(
+        (progress - expected).abs() < 1e-9,
+        "progress {progress}, expected {expected}"
+    );
+}
+
+#[test]
+fn four_finger_swipe_follows_the_fingers() {
+    for mode in ["canvas", "strip"] {
+        let (mut f, id, _) = set_up(mode);
+        move_pointer(&mut f, id, PLANE);
+        touchpad_swipe_begin(&mut f, 4);
+        // Not decided yet.
+        touchpad_swipe_update(&mut f, 1, 4, 0., -10.);
+        assert_progress(&mut f, 0.);
+        // Decided: all the movement so far counts, once.
+        touchpad_swipe_update(&mut f, 2, 4, 0., -10.);
+        assert_progress(&mut f, 20. / OVERVIEW_SWIPE);
+        touchpad_swipe_update(&mut f, 3, 4, 0., -30.);
+        assert_progress(&mut f, 50. / OVERVIEW_SWIPE);
+        // And back a little.
+        touchpad_swipe_update(&mut f, 4, 4, 0., 5.);
+        assert_progress(&mut f, 45. / OVERVIEW_SWIPE);
+    }
+}
+
+#[test]
+fn four_finger_swipe_taken_back_closes() {
+    let (mut f, id, _) = set_up("strip");
+    move_pointer(&mut f, id, PLANE);
+    touchpad_swipe_begin(&mut f, 4);
+    for i in 1..=20 {
+        touchpad_swipe_update(&mut f, i, 4, 0., -10.);
+    }
+    assert!(overview_progress(&mut f) > 0.5);
+    for i in 21..=40 {
+        touchpad_swipe_update(&mut f, i, 4, 0., 10.);
+    }
+    touchpad_swipe_end(&mut f, 41, 4);
+    f.niri_complete_animations();
+    assert!(!f.niri().layout.is_overview_open());
+    assert_progress(&mut f, 0.);
+}
+
+#[test]
+fn four_finger_swipe_down_closes_gradually() {
+    let (mut f, id, _) = set_up("strip");
+    move_pointer(&mut f, id, PLANE);
+    f.niri().layout.open_overview();
+    f.niri_complete_animations();
+    touchpad_swipe_begin(&mut f, 4);
+    for i in 1..=6 {
+        touchpad_swipe_update(&mut f, i, 4, 0., 10.);
+    }
+    assert_progress(&mut f, 1. - 60. / OVERVIEW_SWIPE);
+    for i in 7..=20 {
+        touchpad_swipe_update(&mut f, i, 4, 0., 10.);
+    }
+    touchpad_swipe_end(&mut f, 21, 4);
+    f.niri_complete_animations();
+    assert!(!f.niri().layout.is_overview_open());
+}
+
+#[test]
+fn four_finger_swipe_with_nothing_to_do_changes_nothing() {
+    // Down with the overview closed.
+    let (mut f, id, _) = set_up("strip");
+    move_pointer(&mut f, id, PLANE);
+    touchpad_swipe_begin(&mut f, 4);
+    for i in 1..=10 {
+        touchpad_swipe_update(&mut f, i, 4, 0., 10.);
+        // Not even for a moment: this is what clients hear about.
+        assert!(!f.niri().layout.is_overview_open());
+        assert_progress(&mut f, 0.);
+    }
+    touchpad_swipe_end(&mut f, 11, 4);
+    assert!(!f.niri().layout.is_overview_open());
+
+    // Up with the overview open: the rubber band at most.
+    f.niri().layout.open_overview();
+    f.niri_complete_animations();
+    touchpad_swipe_begin(&mut f, 4);
+    for i in 1..=10 {
+        touchpad_swipe_update(&mut f, i, 4, 0., -10.);
+        assert!(f.niri().layout.is_overview_open());
+        let progress = overview_progress(&mut f);
+        assert!((1. ..1.05).contains(&progress), "{progress}");
+    }
+    touchpad_swipe_end(&mut f, 11, 4);
+    f.niri_complete_animations();
+    assert!(f.niri().layout.is_overview_open());
+    assert_progress(&mut f, 1.);
+}
+
+fn touch_event(t: u64, n: u32, x: f64, y: f64) -> TestTouchEvent {
+    TestTouchEvent {
+        time: InputTime::from_micros(t * 1000),
+        slot: slot(n),
+        x,
+        y,
+    }
+}
+
+/// Four fingers side by side at height `y` land on the touchscreen, through `on_touch_*`.
+fn four_fingers_down(f: &mut Fixture, t: u64, y: f64) {
+    let state = f.niri_state();
+    for n in 0..4 {
+        state.process_input_event(InputEvent::<TestInputBackend>::TouchDown {
+            event: touch_event(t, n, 1300. + 100. * f64::from(n), y),
+        });
+    }
+    state.process_input_event(InputEvent::<TestInputBackend>::TouchFrame {
+        event: touch_event(t, 0, 0., 0.),
+    });
+}
+
+/// The fingers of [`four_fingers_down`] move to height `y` in one touch frame.
+fn four_fingers_move(f: &mut Fixture, t: u64, y: f64) {
+    let state = f.niri_state();
+    for n in 0..4 {
+        state.process_input_event(InputEvent::<TestInputBackend>::TouchMotion {
+            event: touch_event(t, n, 1300. + 100. * f64::from(n), y),
+        });
+    }
+    state.process_input_event(InputEvent::<TestInputBackend>::TouchFrame {
+        event: touch_event(t, 0, 0., 0.),
+    });
+}
+
+/// The fingers of [`four_fingers_down`] lift.
+fn four_fingers_up(f: &mut Fixture, t: u64) {
+    let state = f.niri_state();
+    for n in 0..4 {
+        state.process_input_event(InputEvent::<TestInputBackend>::TouchUp {
+            event: touch_event(t, n, 0., 0.),
+        });
+    }
+    state.process_input_event(InputEvent::<TestInputBackend>::TouchFrame {
+        event: touch_event(t, 0, 0., 0.),
+    });
+}
+
+#[test]
+fn touch_four_finger_swipe_follows_the_fingers() {
+    for mode in ["canvas", "strip"] {
+        let (mut f, _, _) = set_up(mode);
+        f.niri().seat.add_touch();
+        four_fingers_down(&mut f, 1, 800.);
+        // Not decided yet.
+        four_fingers_move(&mut f, 9, 790.);
+        assert_progress(&mut f, 0.);
+        // Decided: all the movement so far counts, once.
+        four_fingers_move(&mut f, 17, 780.);
+        assert_eq!(f.niri().touch_tracker.mode, Some(TouchMode::Overview));
+        assert_progress(&mut f, 20. / OVERVIEW_SWIPE);
+        four_fingers_move(&mut f, 25, 750.);
+        assert_progress(&mut f, 50. / OVERVIEW_SWIPE);
+        // A quick flick: half the way is not needed.
+        for i in 1..=5u32 {
+            four_fingers_move(&mut f, 25 + 8 * u64::from(i), 750. - 10. * f64::from(i));
+        }
+        four_fingers_up(&mut f, 73);
+        grace_expires(&mut f);
+        f.niri_complete_animations();
+        assert!(f.niri().layout.is_overview_open(), "{mode}");
+        assert_progress(&mut f, 1.);
+        assert!(f.niri().touch_tracker.is_idle());
+    }
+}
+
+#[test]
+fn touch_four_finger_swipe_taken_back_closes() {
+    let (mut f, _, _) = set_up("strip");
+    f.niri().seat.add_touch();
+    four_fingers_down(&mut f, 1, 800.);
+    for i in 1..=20u32 {
+        four_fingers_move(&mut f, 1 + 8 * u64::from(i), 800. - 10. * f64::from(i));
+    }
+    assert!(overview_progress(&mut f) > 0.5);
+    for i in 1..=20u32 {
+        four_fingers_move(&mut f, 161 + 8 * u64::from(i), 600. + 10. * f64::from(i));
+    }
+    four_fingers_up(&mut f, 329);
+    grace_expires(&mut f);
+    f.niri_complete_animations();
+    assert!(!f.niri().layout.is_overview_open());
+}
+
+#[test]
+fn touch_four_finger_swipe_survives_a_dropout() {
+    // The touchscreen loses all contacts for a few frames; the overview is already open
+    // then, which must not end the swipe that is opening it.
+    let (mut f, _, _) = set_up("strip");
+    f.niri().seat.add_touch();
+    four_fingers_down(&mut f, 1, 800.);
+    for i in 1..=5u32 {
+        four_fingers_move(&mut f, 1 + 8 * u64::from(i), 800. - 10. * f64::from(i));
+    }
+    assert_progress(&mut f, 50. / OVERVIEW_SWIPE);
+    four_fingers_up(&mut f, 49);
+    four_fingers_down(&mut f, 73, 750.);
+    assert_eq!(f.niri().touch_tracker.mode, Some(TouchMode::Overview));
+    four_fingers_move(&mut f, 81, 740.);
+    assert_progress(&mut f, 60. / OVERVIEW_SWIPE);
+}
+
+#[test]
+fn touch_four_finger_swipe_down_with_the_overview_closed_changes_nothing() {
+    let (mut f, _, _) = set_up("strip");
+    f.niri().seat.add_touch();
+    four_fingers_down(&mut f, 1, 300.);
+    for i in 1..=10u32 {
+        four_fingers_move(&mut f, 1 + 8 * u64::from(i), 300. + 10. * f64::from(i));
+        assert!(!f.niri().layout.is_overview_open());
+        assert_progress(&mut f, 0.);
+    }
+    assert_eq!(f.niri().touch_tracker.mode, Some(TouchMode::Ignore));
+    four_fingers_up(&mut f, 89);
+    grace_expires(&mut f);
+    assert!(!f.niri().layout.is_overview_open());
 }
 
 #[test]
@@ -1129,7 +1395,6 @@ fn touch_mod_pinch_survives_window_unmap() {
 fn touch_mod_pinch_through_handlers_ends_window_move() {
     // Through `on_touch_*`: with Mod, the first finger on a window starts niri's touch window
     // move; the second finger claims the pinch, which ends the move.
-    use crate::tests::test_input_backend::TestTouchEvent;
     let (mut f, id, surface) = set_up("canvas");
     // A client that takes touch (a touch-less one gets an emulated pointer instead).
     f.client(id).state.bind_touch = true;
@@ -1224,7 +1489,7 @@ fn touch_late_fourth_finger_is_still_four_fingers() {
             );
         }
     }
-    assert_eq!(f.niri().touch_tracker.mode, Some(TouchMode::Fired));
+    assert_eq!(f.niri().touch_tracker.mode, Some(TouchMode::Overview));
     assert!(f.niri().layout.is_overview_open());
     let output = f.niri_output(1);
     let mon = f.niri().layout.monitor_for_output(&output).unwrap();

@@ -4510,8 +4510,9 @@ impl State {
         }
 
         if !self.niri.is_locked() {
-            // ashd: 4 fingers: up / down fire the swipe binds (overview), left / right switch
-            // workspaces; both 3 and 4 fingers decide their action once they moved far enough.
+            // ashd: 4 fingers: up / down open / close the overview (or fire the swipe binds),
+            // left / right switch workspaces; both 3 and 4 fingers decide their action once they
+            // moved far enough.
             if event.fingers() == 3 || event.fingers() == 4 {
                 self.niri.gesture_swipe_3f_cumulative = Some((0., 0.));
                 self.niri.gesture_swipe_fingers = event.fingers();
@@ -4556,7 +4557,7 @@ impl State {
             delta_y = libinput_event.dy_unaccelerated();
         }
 
-        let uninverted_delta_y = delta_y;
+        let mut uninverted_delta_y = delta_y; // ashd: mut
         let raw_delta = Point::<f64, Logical>::from((delta_x, delta_y)); // ashd
 
         let device = event.device();
@@ -4580,6 +4581,9 @@ impl State {
                 // ashd: canvas pan in any direction, Mod resize, 4-finger workspace switch.
                 let fingers = self.niri.gesture_swipe_fingers;
                 self.touchpad_swipe_decide(fingers, cx, cy, event.time());
+                // The overview follows the fingers from where they landed: this event brings
+                // all the movement up to the decision.
+                uninverted_delta_y = cy;
             }
         }
 

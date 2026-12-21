@@ -3987,12 +3987,17 @@ impl<W: LayoutElement> Layout<W> {
     }
 
     pub fn overview_gesture_end(&mut self) -> bool {
+        self.overview_gesture_end_at(None)
+    }
+
+    /// ashd: [`Self::overview_gesture_end`] with the release time of the gesture (default: now).
+    pub fn overview_gesture_end_at(&mut self, release: Option<Duration>) -> bool {
         let Some(OverviewProgress::Gesture(gesture)) = &mut self.overview_progress else {
             return false;
         };
 
         // Take into account any idle time between the last event and now.
-        let now = self.clock.now_unadjusted();
+        let now = release.unwrap_or_else(|| self.clock.now_unadjusted()); // ashd
         gesture.tracker.push(0., now);
 
         let total_height = OVERVIEW_GESTURE_MOVEMENT;

@@ -1651,8 +1651,9 @@ honoured as before.
 
 Continuous, native gestures for moving around a canvas, switching workspaces, opening the
 overview and resizing windows, on the touchpad and on the touchscreen (Surface Laptop 4). No
-new options; four new bind triggers for the discrete 4-finger swipes (see "Config"), all
-optional. Supersedes the touchpad lines of "Canvas pointer input" where they differ (pinch).
+new options; four new bind triggers that turn the vertical 4-finger swipes into discrete ones
+(see "Config"), all optional. Supersedes the touchpad lines of "Canvas pointer input" where
+they differ (pinch).
 
 ### Gesture table
 
@@ -1667,7 +1668,7 @@ below.
 | Touchpad Mod + pinch | zooms the canvas at the pointer | resizes that window proportionally (both axes by the pinch scale; libinput gives only a scale) | resizes the window under the pointer, else the focused one, proportionally |
 | Touchpad 3-finger swipe | pans the canvas (any direction) | pans the canvas | horizontal: scrolls the strip; vertical: switches workspaces |
 | Touchpad Mod + 3-finger swipe | resizes the window under the pointer, else the focused one, per axis (dx width, dy height): the touchpad's non-proportional resize | same | same |
-| Touchpad 4-finger swipe up / down | `TouchpadSwipe4Up` / `TouchpadSwipe4Down` bind (without one: niri's overview open / close) | same | same |
+| Touchpad 4-finger swipe up / down | niri's overview opens / closes with the fingers (with a `TouchpadSwipe4Up` / `TouchpadSwipe4Down` bind: the bind, once) | same | same |
 | Touchpad 4-finger swipe left / right | workspace switch (natural scrolling on: fingers left = next, right = previous; off: the other way round) | same | same |
 | Touchscreen 1-finger drag | pans the canvas (after 8 px, not from within 100 px of an edge) | to the app | to the app |
 | Touchscreen 2 fingers | both on the plane: pan + pinch zoom at the fingers | to the app | to the app |
@@ -1675,13 +1676,13 @@ below.
 | Touchscreen Mod + 2-finger pinch (fingers spreading / closing) | pan + pinch zoom (as without Mod) | resizes it per axis, width following the fingers' horizontal distance and height their vertical distance (1:1 in view px), locked to one axis when the start is clearly sideways or vertical | same |
 | Touchscreen 1-finger touch on a client without `wl_touch` (GPUI: the ashd shell, Zed) | — | emulated mouse: press, drag, release (see "Touch for clients without wl_touch") | same |
 | Touchscreen 3-finger drag | pans the canvas (+ zoom when the spread changes > 10 %) | same | horizontal: scrolls the strip; vertical: switches workspaces |
-| Touchscreen 4-finger swipe up / down (or more fingers) | `TouchscreenSwipe4Up` / `TouchscreenSwipe4Down` bind (without one: niri's overview open / close) | same | same |
+| Touchscreen 4-finger swipe up / down (or more fingers) | up: niri's overview opens with the fingers (with a `TouchscreenSwipe4Up` / `TouchscreenSwipe4Down` bind: the bind, once) | same | same |
 | Touchscreen 4-finger swipe left / right | workspace switch, following the fingers (fingers left = next, right = previous) | same | same |
 
 None of the touchscreen gestures start in niri's own overview, the screenshot UI, the
-recent-windows switcher, the exit dialog or while locked (so with niri's overview as the
-fallback, a touchscreen 4-finger swipe down cannot close it; the touchpad one can). Both pinch
-resizes go through niri's interactive resize (strip: column width and window height; canvas:
+recent-windows switcher, the exit dialog or while locked (so a touchscreen 4-finger swipe down
+cannot close niri's overview; the touchpad one can, and a swipe up that is taken back does).
+Both pinch resizes go through niri's interactive resize (strip: column width and window height; canvas:
 the floating size through the zoom; an axis the layout cannot change does nothing); the
 pinch's common movement is ignored (the window does not move).
 
@@ -1693,11 +1694,14 @@ Touchpad:
   started vertically), with the same glide on release (none if libinput cancels the gesture).
   On strip workspaces and in the overview the 3-finger swipe is unchanged (horizontal scrolls
   the strip, vertical switches workspaces).
-- **4-finger swipe up / down fires the `TouchpadSwipe4Up` / `TouchpadSwipe4Down` bind** once
-  per swipe (meant for the shell's overview); without such a bind niri's own overview opens /
-  closes. Up and down are the physical direction (natural scrolling does not flip them). The
-  rest of the swipe is swallowed; nothing else starts. Decided after 16 units of movement from
-  the dominant axis.
+- **4-finger swipe up / down opens / closes niri's overview, following the fingers** (niri's
+  own overview gesture: 300 units from closed to open, snapping on release to the side the
+  movement and its speed point to; taken back, it ends where it began). The movement up to the
+  decision counts. Up and down are the physical direction (natural scrolling does not flip
+  them). Down with the overview closed does nothing, not even a moment of "open" on the IPC;
+  up with it open only gives the rubber band. Decided after 16 units of movement from the
+  dominant axis. **With a `TouchpadSwipe4Up` / `TouchpadSwipe4Down` bind** the swipe fires that
+  bind once instead, and the rest of the swipe is swallowed; nothing else starts.
 - **4-finger swipe left / right switches workspaces** on every workspace kind (niri's
   continuous workspace switch, fed from the horizontal movement, snapping on release). With
   natural scrolling (the usual touchpad setting) fingers left = the next workspace (below),
@@ -1736,9 +1740,11 @@ Touchscreen (the common movement of the fingers drives everything):
   stays a tap, which focuses the output as before). Touches starting within 100 logical px of
   an output edge never start this pan, so the edge swipes of the gesture daemon (shell panels)
   are left alone.
-- **4-finger swipe** (the most fingers down at once is 4 or more): up / down fires the
-  `TouchscreenSwipe4Up` / `TouchscreenSwipe4Down` bind once (without one niri's overview opens
-  / closes), left / right switches workspaces following the fingers (fingers left = the next
+- **4-finger swipe** (the most fingers down at once is 4 or more): up opens niri's
+  overview following the fingers (300 px from closed to open, otherwise like the touchpad's),
+  down does nothing (the gesture only starts with the overview closed);
+  with a `TouchscreenSwipe4Up` / `TouchscreenSwipe4Down` bind the swipe fires that bind once
+  instead. Left / right switches workspaces following the fingers (fingers left = the next
   workspace). There is no finger-count resize any more (it was 4 fingers).
 - **Mod + 2-finger pinch on a window resizes it per axis**: the width follows the change of the
   fingers' horizontal distance, the height that of their vertical distance, 1:1 in view pixels
@@ -1798,11 +1804,18 @@ Touchscreen (the common movement of the fingers drives everything):
   ones as before, and the workspace switch with the adjusted vertical delta, or the horizontal
   one when `Niri::gesture_swipe_ws_horizontal` (4 fingers left / right). A swipe that fired a
   bind or does nothing sets `Niri::gesture_swipe_swallow`: its updates and end go nowhere.
-- Discrete swipes: `State::fire_swipe_trigger(trigger, time)` looks the trigger up like a
-  pointer bind (`find_pointer_bind`, current modifiers) and runs it once with `handle_bind`;
-  without a bind it calls `Layout::open_overview` (up) / `close_overview` (down). The
-  touchscreen calls it from its decision (`classify_touch(peak, movement, canvas, mod_pinch)`,
-  pure) and then ignores the rest of the sequence.
+  The overview gesture gets the raw vertical movement, with the deciding event all of it since
+  the fingers landed.
+- Vertical 4-finger swipes: `State::swipe_trigger_has_bind(trigger)` looks the trigger up like
+  a pointer bind (`find_pointer_bind`, current modifiers). With a bind
+  `State::fire_swipe_trigger(trigger, time)` runs it once with `handle_bind` and the rest of
+  the swipe is ignored. Without one `State::overview_swipe_begin` starts
+  `Layout::overview_gesture_begin` (not for a swipe down with the overview closed, because the
+  layout counts as "overview open" for the whole gesture). The touchpad then feeds it from the
+  swipe updates; the touchscreen (decision: `classify_touch(peak, movement, canvas,
+  mod_pinch)`, pure) enters `TouchMode::Overview` and feeds the centroid's movement. That
+  gesture goes on across an all-fingers dropout although touch gestures do not start in the
+  overview.
 - Pinch resize: `GestureResize::base` (the window's size at the start in view pixels,
   `Layout::interactive_resize_view_size`: size × canvas zoom for canvas floating windows)
   makes it a pinch resize: `State::gesture_resize_scale(scale)` sets the delta to
@@ -1862,7 +1875,8 @@ Touchscreen (the common movement of the fingers drives everything):
   `canvas_pan_gesture_end(Some(lifted_at))`, and the new `view_offset_gesture_end_at` /
   `workspace_switch_gesture_end_at` (layout, monitor, workspace, scrolling), which take the
   release time instead of "now" for the idle sample they add to the swipe tracker; otherwise
-  the 80 ms wait would halve the release velocity of a strip swipe.
+  the 80 ms wait would halve the release velocity of a strip swipe. The overview has
+  `overview_gesture_end_at` (layout) for the same reason.
 - `State::touch_gesture_step` decides the mode (from `peak`) and drives `canvas_pan_gesture_*`
   (pointer kind, negated delta; on the decision the movement since the claim is applied too,
   so the plane follows the fingers exactly) together with `canvas_zoom_gesture_*` (around the
@@ -1970,7 +1984,7 @@ binds {
 }
 ```
 
-Without these binds the swipes open / close niri's own overview.
+Without these binds the swipes open / close niri's own overview, following the fingers.
 
 ### API
 
@@ -1982,9 +1996,10 @@ TouchscreenSwipe4Down}`, `Trigger::is_swipe`. `gesture_ext`: `classify_touchpad_
 `TOUCH_EDGE_MARGIN`, `TOUCH_PINCH_DEAD_ZONE`, `TOUCH_DROPOUT_GRACE`. `State`:
 `touchpad_swipe_decide[_with]`, `gesture_resize_{begin,update,end}`, `canvas_scroll_pan`,
 `touch_gesture_{down,motion,up,frame,cancel,grace_expired}`, `fire_swipe_trigger`,
-`gesture_resize_begin_pinch`, `gesture_resize_scale`, `touchpad_pinch_resize_begin`. `Layout`:
-`view_offset_gesture_end_at`, `workspace_switch_gesture_end_at` (also on `Monitor`,
-`Workspace`, `ScrollingSpace`). `Niri` fields: `gesture_swipe_fingers`, `gesture_resize`,
+`swipe_trigger_has_bind`, `gesture_resize_begin_pinch`, `gesture_resize_scale`,
+`touchpad_pinch_resize_begin`. `Layout`: `overview_gesture_end_at`,
+`view_offset_gesture_end_at`, `workspace_switch_gesture_end_at` (the last two also on
+`Monitor`, `Workspace`, `ScrollingSpace`). `Niri` fields: `gesture_swipe_fingers`, `gesture_resize`,
 `canvas_scroll_pan`, `touch_tracker`, `touch_grace_timer`, `touch_forwarded_since_frame`,
 `gesture_swipe_swallow`, `gesture_swipe_ws_horizontal`, `pinch_resize`. `Layout`:
 `interactive_resize_view_size`; `Workspace::canvas_resize_view_scale`. No IPC changes; config:
@@ -1997,7 +2012,7 @@ the four triggers.
 | `src/input/gesture_ext.rs` (new) | everything above, plus unit tests of the classification and the touch tracker |
 | `src/input/mod.rs` | swipe begin/update/end, scroll pan hook in `on_pointer_axis`, `on_touch_*` verdicts, per-frame sampling in `on_touch_frame`, `touch_cancel_delivered`, frame skipping, device removal |
 | `src/niri.rs` | the six `Niri` fields |
-| `src/layout/{mod,monitor,workspace,scrolling}.rs` | `view_offset_gesture_end_at` / `workspace_switch_gesture_end_at` (release time); test-only `has_view_offset_gesture` / `has_workspace_switch_gesture` |
+| `src/layout/{mod,monitor,workspace,scrolling}.rs` | `view_offset_gesture_end_at` / `workspace_switch_gesture_end_at` / `overview_gesture_end_at` (release time); test-only `has_view_offset_gesture` / `has_workspace_switch_gesture` |
 | `src/tests/ashd_gestures.rs` (new) | fixture tests (below) |
 | `src/tests/ashd_touch_replay.rs` (new), `src/tests/fixtures/surface-touch-trace.json` (new) | replay of the real touchscreen recording through `on_touch_*` |
 | `src/tests/test_input_backend.rs` | `TestTouchEvent`, `TestGestureEvent`: touch and touchpad swipe / pinch events for the test input backend |
@@ -2054,8 +2069,10 @@ the four triggers.
   mode toggle mid-gesture, decision from the peak finger count, continuing across an all-up
   gap and ending on a late touch, the real grace timer through the event loop; 4-finger swipes
   on the touchpad and the touchscreen: a bind fires exactly once per swipe (counted by a
-  `set-column-width "+100"` bind), the niri-overview fallback without binds, the horizontal
-  workspace switch; Mod + pinch resize on the touchpad (canvas 400 × 300 → 600 × 450 at scale
+  `set-column-width "+100"` bind), without binds niri's overview follows the fingers, exactly
+  as far as they moved, closes again when the swipe is taken back, survives a touch dropout and
+  stays as it is when there is nothing to open or close; the horizontal workspace switch;
+  Mod + pinch resize on the touchpad (canvas 400 × 300 → 600 × 450 at scale
   1.5, 320 × 240 at 0.8, same on a strip) and the touchscreen per axis (sideways 50 view px:
   400 × 300 → 500 × 300; vertical 40: 400 × 380; diagonal 40 / 40: 480 × 380; a sideways
   pinch with a ±4 px vertical wobble keeps the height; a finger dropping out and returning

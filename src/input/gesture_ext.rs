@@ -1,14 +1,15 @@
 //! ashd: touchpad and touchscreen gestures.
 //!
-//! - Touchpad: a 3-finger swipe on a canvas pans it in any direction; a 4-finger vertical swipe
-//!   switches workspaces (instead of niri's overview gesture); Mod + 3-finger swipe resizes the
-//!   window under the pointer; two-finger scroll over the empty canvas plane pans the canvas.
+//! - Touchpad: a 3-finger swipe on a canvas pans it in any direction; a 4-finger swipe opens /
+//!   closes niri's overview with the fingers (up / down, unless a bind takes it) or switches
+//!   workspaces (left / right); Mod + 3-finger swipe resizes the window under the pointer;
+//!   two-finger scroll over the empty canvas plane pans the canvas.
 //! - Touchscreen: native multi-finger gestures from the movement of the touch points, tolerant of
 //!   touchscreens that lose contacts for a few frames (see [`TouchTracker`] for the rules).
 
 use std::time::Duration;
 
-use niri_config::Trigger;
+use niri_config::{Bind, Trigger};
 use smithay::backend::input::{AxisSource, InputTime, TouchSlot};
 use smithay::desktop::Window;
 use smithay::input::touch::{TouchDownGrab, TouchHandle};
@@ -105,9 +106,9 @@ pub enum SwipeAction {
     WorkspaceSwitch,
     /// Switch workspaces with the horizontal movement (4 fingers).
     WorkspaceSwitchHorizontal,
-    /// Fire the `TouchpadSwipe4Up` bind (default: open the overview).
+    /// Fire the `TouchpadSwipe4Up` bind (without one: open the overview with the fingers).
     SwipeUp,
-    /// Fire the `TouchpadSwipe4Down` bind (default: close the overview).
+    /// Fire the `TouchpadSwipe4Down` bind (without one: close the overview with the fingers).
     SwipeDown,
     /// Resize the window under the pointer (Mod held).
     Resize,
@@ -279,7 +280,10 @@ pub enum TouchMode {
     /// Window resize dragging edges / a corner with the fingers' common movement (Mod + two
     /// fingers on a window moving together), like niri's Mod + right-button resize.
     CornerResize,
-    /// A discrete swipe fired its bind (or the overview fallback); the rest is swallowed.
+    /// niri's own overview opens or closes with the fingers (4-finger swipe up / down without a
+    /// bind).
+    Overview,
+    /// A discrete swipe fired its bind; the rest is swallowed.
     Fired,
     /// Swallow the rest of the sequence.
     Ignore,
@@ -862,13 +866,19 @@ impl State {
                     .workspace_switch_gesture_begin(&output, true);
                 self.niri.gesture_swipe_ws_horizontal = true;
             }
-            SwipeAction::SwipeUp => {
-                self.fire_swipe_trigger(Trigger::TouchpadSwipe4Up, time);
-                self.niri.gesture_swipe_swallow = true;
-            }
-            SwipeAction::SwipeDown => {
-                self.fire_swipe_trigger(Trigger::TouchpadSwipe4Down, time);
-                self.niri.gesture_swipe_swallow = true;
+            SwipeAction::SwipeUp | SwipeAction::SwipeDown => {
+                let up = action == SwipeAction::SwipeUp;
+                let trigger = if up {
+                    Trigger::TouchpadSwipe4Up
+                } else {
+                    Trigger::TouchpadSwipe4Down
+                };
+                if self.swipe_trigger_has_bind(trigger) {
+                    self.fire_swipe_trigger(trigger, time);
+                    self.niri.gesture_swipe_swallow = true;
+                } else {
+                    self.niri.gesture_swipe_swallow = !self.overview_swipe_begin(up);
+                }
             }
             SwipeAction::Ignore => self.niri.gesture_swipe_swallow = true,
             SwipeAction::CanvasPan | SwipeAction::Resize => (),
@@ -876,26 +886,36 @@ impl State {
         debug!("touchpad swipe: {fingers} fingers, decided {action:?}");
     }
 
-    /// Runs the bind of a discrete swipe `trigger` (once), or without one niri's own overview
-    /// open (swipe up) / close (swipe down).
-    pub fn fire_swipe_trigger(&mut self, trigger: Trigger, time: InputTime) {
+    fn swipe_trigger_bind(&mut self, trigger: Trigger) -> Option<Bind> {
         let mod_key = self.backend.mod_key(&self.niri.config.borrow());
         let mods = self.niri.seat.get_keyboard().unwrap().modifier_state();
-        if let Some(bind) = self.find_pointer_bind(mod_key, trigger, mods) {
+        self.find_pointer_bind(mod_key, trigger, mods)
+    }
+
+    /// Whether a bind is configured for the swipe `trigger` (with the current modifiers).
+    /// Without one the swipe drives niri's own overview.
+    pub fn swipe_trigger_has_bind(&mut self, trigger: Trigger) -> bool {
+        self.swipe_trigger_bind(trigger).is_some()
+    }
+
+    /// Runs the bind of a discrete swipe `trigger` (once).
+    pub fn fire_swipe_trigger(&mut self, trigger: Trigger, time: InputTime) {
+        if let Some(bind) = self.swipe_trigger_bind(trigger) {
             debug!("gesture trigger {trigger:?} fired: bind {:?}", bind.action);
             self.handle_bind(bind, true, time);
-            return;
         }
-        debug!("gesture trigger {trigger:?} fired: no bind, niri's own overview");
-        let changed = match trigger {
-            Trigger::TouchpadSwipe4Up | Trigger::TouchscreenSwipe4Up => {
-                self.niri.layout.open_overview()
-            }
-            _ => self.niri.layout.close_overview(),
-        };
-        if changed {
-            self.niri.queue_redraw_all();
+    }
+
+    /// Starts opening or closing niri's own overview with the fingers. `false` for a swipe down
+    /// with the overview closed: it has nothing to close, and the gesture would report the
+    /// overview as open until it ends.
+    fn overview_swipe_begin(&mut self, up: bool) -> bool {
+        if !up && !self.niri.layout.is_overview_open() {
+            return false;
         }
+        self.niri.layout.overview_gesture_begin();
+        self.niri.queue_redraw_all();
+        true
     }
 
     fn touchpad_gesture_factor(&self, output: &Output) -> f64 {
@@ -1184,11 +1204,14 @@ impl State {
     }
 
     fn touch_gestures_allowed_except_grab(&self) -> bool {
-        !(self.niri.is_locked()
-            || self.niri.layout.is_overview_open()
+        !(self.touch_gestures_blocked_by_ui() || self.niri.layout.is_overview_open())
+    }
+
+    fn touch_gestures_blocked_by_ui(&self) -> bool {
+        self.niri.is_locked()
             || self.niri.screenshot_ui.is_open()
             || self.niri.window_mru_ui.is_open()
-            || self.niri.exit_confirm_dialog.is_open())
+            || self.niri.exit_confirm_dialog.is_open()
     }
 
     /// Whether a touch at `pos` may be part of a Mod + pinch resize: Mod held, on a window,
@@ -1231,11 +1254,14 @@ impl State {
             self.touch_gesture_end(None, "stale (no touch event for 5 s)");
         }
         if let Some(lifted) = self.niri.touch_tracker.lifted_at {
+            // The overview is open because of this very gesture.
+            let own_overview = self.niri.touch_tracker.mode == Some(TouchMode::Overview)
+                && !self.touch_gestures_blocked_by_ui();
             let gap = time.saturating_sub(lifted);
             if gap > TOUCH_DROPOUT_GRACE {
                 // The grace timer did not get to run before this event.
                 self.touch_gesture_end(Some(lifted), "lifted (grace time over)");
-            } else if !allow {
+            } else if !allow && !own_overview {
                 self.touch_gesture_end(Some(lifted), "lifted (gestures not allowed now)");
             } else {
                 self.touch_grace_timer_cancel();
@@ -1339,6 +1365,9 @@ impl State {
             Some(TouchMode::PinchResize | TouchMode::CornerResize) => {
                 self.gesture_resize_end();
             }
+            Some(TouchMode::Overview) => {
+                layout.overview_gesture_end_at(release);
+            }
             Some(TouchMode::Pending | TouchMode::Ignore | TouchMode::Fired) | None => (),
         }
         self.niri.queue_redraw_all();
@@ -1379,7 +1408,8 @@ impl State {
                     TouchMode::Canvas
                     | TouchMode::StripHorizontal
                     | TouchMode::StripVertical
-                    | TouchMode::WorkspaceHorizontal,
+                    | TouchMode::WorkspaceHorizontal
+                    | TouchMode::Overview,
                 ) => delta = acc,
                 Some(TouchMode::PinchResize) => {
                     extent_delta = self.niri.touch_tracker.decide_extent;
@@ -1417,6 +1447,14 @@ impl State {
                 {
                     Some(Some(output)) => self.niri.queue_redraw(&output),
                     Some(None) => (),
+                    None => self.touch_gesture_lost(),
+                }
+            }
+            Some(TouchMode::Overview) => {
+                // Fingers up: more open.
+                match self.niri.layout.overview_gesture_update(-delta.y, time) {
+                    Some(true) => self.niri.queue_redraw_all(),
+                    Some(false) => (),
                     None => self.touch_gesture_lost(),
                 }
             }
@@ -1523,8 +1561,13 @@ impl State {
                     } else {
                         Trigger::TouchscreenSwipe4Down
                     };
-                    self.fire_swipe_trigger(trigger, input_time);
-                    mode = TouchMode::Fired;
+                    why = "no overview to close";
+                    if self.swipe_trigger_has_bind(trigger) {
+                        self.fire_swipe_trigger(trigger, input_time);
+                        mode = TouchMode::Fired;
+                    } else if self.overview_swipe_begin(kind == TouchKind::SwipeUp) {
+                        mode = TouchMode::Overview;
+                    }
                 }
                 TouchKind::WorkspaceHorizontal => {
                     self.niri
