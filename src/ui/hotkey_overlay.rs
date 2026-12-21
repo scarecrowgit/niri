@@ -586,6 +586,10 @@ fn key_name(screen_reader: bool, mod_key: ModKey, key: &Key) -> String {
         Trigger::TabletStylusButton1 => String::from("Tablet Stylus Button 1"),
         Trigger::TabletStylusButton2 => String::from("Tablet Stylus Button 2"),
         Trigger::TabletStylusButton3 => String::from("Tablet Stylus Button 3"),
+        Trigger::TouchpadSwipe4Up => String::from("Touchpad 4-Finger Swipe Up"),
+        Trigger::TouchpadSwipe4Down => String::from("Touchpad 4-Finger Swipe Down"),
+        Trigger::TouchscreenSwipe4Up => String::from("Touchscreen 4-Finger Swipe Up"),
+        Trigger::TouchscreenSwipe4Down => String::from("Touchscreen 4-Finger Swipe Down"),
     };
     name.push_str(&pretty);
 

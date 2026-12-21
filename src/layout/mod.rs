@@ -3844,13 +3844,22 @@ impl<W: LayoutElement> Layout<W> {
     }
 
     pub fn workspace_switch_gesture_end(&mut self, is_touchpad: Option<bool>) -> Option<Output> {
+        self.workspace_switch_gesture_end_at(is_touchpad, None)
+    }
+
+    /// ashd: [`Self::workspace_switch_gesture_end`] with the release time of the gesture.
+    pub fn workspace_switch_gesture_end_at(
+        &mut self,
+        is_touchpad: Option<bool>,
+        release: Option<Duration>,
+    ) -> Option<Output> {
         let monitors = match &mut self.monitor_set {
             MonitorSet::Normal { monitors, .. } => monitors,
             MonitorSet::NoOutputs { .. } => return None,
         };
 
         for monitor in monitors {
-            if monitor.workspace_switch_gesture_end(is_touchpad) {
+            if monitor.workspace_switch_gesture_end_at(is_touchpad, release) {
                 return Some(monitor.output.clone());
             }
         }
@@ -3916,6 +3925,15 @@ impl<W: LayoutElement> Layout<W> {
     }
 
     pub fn view_offset_gesture_end(&mut self, is_touchpad: Option<bool>) -> Option<Output> {
+        self.view_offset_gesture_end_at(is_touchpad, None)
+    }
+
+    /// ashd: [`Self::view_offset_gesture_end`] with the release time of the gesture.
+    pub fn view_offset_gesture_end_at(
+        &mut self,
+        is_touchpad: Option<bool>,
+        release: Option<Duration>,
+    ) -> Option<Output> {
         let monitors = match &mut self.monitor_set {
             MonitorSet::Normal { monitors, .. } => monitors,
             MonitorSet::NoOutputs { .. } => return None,
@@ -3923,7 +3941,7 @@ impl<W: LayoutElement> Layout<W> {
 
         for monitor in monitors {
             for ws in &mut monitor.workspaces {
-                if ws.view_offset_gesture_end(is_touchpad) {
+                if ws.view_offset_gesture_end_at(is_touchpad, release) {
                     return Some(monitor.output.clone());
                 }
             }
@@ -4695,6 +4713,16 @@ impl<W: LayoutElement> Layout<W> {
         }
 
         false
+    }
+
+    /// ashd: the window's size and its view pixels per layout pixel for an interactive resize
+    /// (the canvas zoom for canvas windows, else 1).
+    pub fn interactive_resize_view_size(&self, window: &W::Id) -> Option<Point<f64, Logical>> {
+        let (_, _, ws) = self.workspaces().find(|(_, _, ws)| ws.has_window(window))?;
+        let scale = ws.canvas_resize_view_scale(window);
+        let (_, w) = self.windows().find(|(_, w)| w.id() == window)?;
+        let size = w.size().to_f64();
+        Some(Point::from((size.w, size.h)).upscale(scale))
     }
 
     pub fn interactive_resize_end(&mut self, window: &W::Id) {

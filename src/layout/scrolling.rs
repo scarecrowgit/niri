@@ -2341,6 +2341,12 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         self.column_x(self.active_column_idx) + self.view_offset.current()
     }
 
+    /// ashd: whether a view offset gesture is ongoing (for tests).
+    #[cfg(test)]
+    pub fn has_view_offset_gesture(&self) -> bool {
+        self.view_offset.is_gesture()
+    }
+
     pub fn target_view_pos(&self) -> f64 {
         self.column_x(self.active_column_idx) + self.view_offset.target()
     }
@@ -3273,6 +3279,16 @@ impl<W: LayoutElement> ScrollingSpace<W> {
     }
 
     pub fn view_offset_gesture_end(&mut self, is_touchpad: Option<bool>) -> bool {
+        self.view_offset_gesture_end_at(is_touchpad, None)
+    }
+
+    /// ashd: [`Self::view_offset_gesture_end`] with the release time of the gesture (default:
+    /// now), so a gesture ended a while after its last movement keeps its release velocity.
+    pub fn view_offset_gesture_end_at(
+        &mut self,
+        is_touchpad: Option<bool>,
+        release: Option<Duration>,
+    ) -> bool {
         let ViewOffset::Gesture(gesture) = &mut self.view_offset else {
             return false;
         };
@@ -3287,7 +3303,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         // effort and bug potential.
 
         // Take into account any idle time between the last event and now.
-        let now = self.clock.now_unadjusted();
+        let now = release.unwrap_or_else(|| self.clock.now_unadjusted()); // ashd
         gesture.tracker.push(0., now);
 
         let norm_factor = if gesture.is_touchpad {

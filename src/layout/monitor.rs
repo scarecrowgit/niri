@@ -372,6 +372,12 @@ impl<W: LayoutElement> Monitor<W> {
         &self.output_name
     }
 
+    /// ashd: whether a workspace switch gesture is ongoing (for tests).
+    #[cfg(test)]
+    pub fn has_workspace_switch_gesture(&self) -> bool {
+        matches!(self.workspace_switch, Some(WorkspaceSwitch::Gesture(_)))
+    }
+
     pub fn active_workspace_idx(&self) -> usize {
         self.active_workspace_idx
     }
@@ -2215,6 +2221,17 @@ impl<W: LayoutElement> Monitor<W> {
     }
 
     pub fn workspace_switch_gesture_end(&mut self, is_touchpad: Option<bool>) -> bool {
+        self.workspace_switch_gesture_end_at(is_touchpad, None)
+    }
+
+    /// ashd: [`Self::workspace_switch_gesture_end`] with the release time of the gesture
+    /// (default: now), so a gesture ended a while after its last movement keeps its release
+    /// velocity.
+    pub fn workspace_switch_gesture_end_at(
+        &mut self,
+        is_touchpad: Option<bool>,
+        release: Option<Duration>,
+    ) -> bool {
         let Some(WorkspaceSwitch::Gesture(gesture)) = &self.workspace_switch else {
             return false;
         };
@@ -2239,7 +2256,7 @@ impl<W: LayoutElement> Monitor<W> {
         };
 
         // Take into account any idle time between the last event and now.
-        let now = self.clock.now_unadjusted();
+        let now = release.unwrap_or_else(|| self.clock.now_unadjusted()); // ashd
         gesture.tracker.push(0., now);
 
         let mut rubber_band = WORKSPACE_GESTURE_RUBBER_BAND;

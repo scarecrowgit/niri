@@ -110,6 +110,11 @@ pub enum Trigger {
     TabletStylusButton1,
     TabletStylusButton2,
     TabletStylusButton3,
+    // ashd: discrete 4-finger swipes (fire once per swipe).
+    TouchpadSwipe4Up,
+    TouchpadSwipe4Down,
+    TouchscreenSwipe4Up,
+    TouchscreenSwipe4Down,
 }
 
 /// Returns whether `keysym` is a modifier key like `Shift_L`.
@@ -149,6 +154,17 @@ impl Trigger {
         matches!(
             self,
             Trigger::Keysym(_) | Trigger::CompositorMod | Trigger::Modifier(_)
+        )
+    }
+
+    /// ashd: a discrete multi-finger swipe of the touchpad or touchscreen.
+    pub fn is_swipe(self) -> bool {
+        matches!(
+            self,
+            Trigger::TouchpadSwipe4Up
+                | Trigger::TouchpadSwipe4Down
+                | Trigger::TouchscreenSwipe4Up
+                | Trigger::TouchscreenSwipe4Down
         )
     }
 
@@ -1322,6 +1338,15 @@ where
             ));
             release_action = None;
         }
+        // ashd: a discrete swipe fires once, as a press.
+        if release_action.is_some() && key.trigger.is_swipe() {
+            ctx.emit_error(DecodeError::unexpected(
+                node,
+                "bind",
+                "release sections are not supported for swipe binds",
+            ));
+            release_action = None;
+        }
 
         if let Some(node) = repeat_node {
             if repeat == Some(true) && press_action.is_none() && release_action.is_some() {
@@ -1458,6 +1483,14 @@ impl FromStr for Key {
             Trigger::TouchpadScrollLeft
         } else if key.eq_ignore_ascii_case("TouchpadScrollRight") {
             Trigger::TouchpadScrollRight
+        } else if key.eq_ignore_ascii_case("TouchpadSwipe4Up") {
+            Trigger::TouchpadSwipe4Up
+        } else if key.eq_ignore_ascii_case("TouchpadSwipe4Down") {
+            Trigger::TouchpadSwipe4Down
+        } else if key.eq_ignore_ascii_case("TouchscreenSwipe4Up") {
+            Trigger::TouchscreenSwipe4Up
+        } else if key.eq_ignore_ascii_case("TouchscreenSwipe4Down") {
+            Trigger::TouchscreenSwipe4Down
         } else if key.eq_ignore_ascii_case("TabletStylusButton1") {
             Trigger::TabletStylusButton1
         } else if key.eq_ignore_ascii_case("TabletStylusButton2") {

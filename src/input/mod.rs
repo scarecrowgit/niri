@@ -32,7 +32,8 @@ use smithay::input::pointer::{
 use smithay::input::tablet::tool::GrabStartData as TabletToolGrabStartData;
 use smithay::input::tablet::{TabletDescriptor, TabletSeatHandler, TabletSeatTrait};
 use smithay::input::touch::{
-    DownEvent, GrabStartData as TouchGrabStartData, MotionEvent as TouchMotionEvent, UpEvent,
+    DownEvent, GrabStartData as TouchGrabStartData, MotionEvent as TouchMotionEvent, TouchHandle,
+    UpEvent,
 };
 use smithay::input::{tablet, SeatHandler};
 use smithay::output::Output;
@@ -70,6 +71,7 @@ pub mod canvas_cursor; // ashd
 pub mod canvas_pan_grab; // ashd
 pub mod click_grab;
 mod decor_actions; // ashd
+pub mod gesture_ext; // ashd
 mod layer_focus_hook; // ashd
 pub mod move_grab;
 pub mod pick_color_grab;
@@ -82,6 +84,7 @@ pub mod spatial_movement_grab;
 pub mod swipe_tracker;
 mod title_bar_click; // ashd
 pub mod touch_overview_grab;
+pub mod touch_pointer; // ashd
 
 use backend_ext::{NiriInputBackend as InputBackend, NiriInputDevice as _};
 
@@ -335,6 +338,10 @@ impl State {
             if tablet_seat.count_tablets() == 0 {
                 tablet_seat.clear_tools();
             }
+        }
+        if device.has_capability(DeviceCapability::Touch) {
+            self.touch_gesture_cancel(); // ashd
+            self.touch_pointer_cancel(); // ashd
         }
         if device.has_capability(DeviceCapability::Touch) && self.niri.touch.is_empty() {
             self.niri.seat.remove_touch();
@@ -3703,6 +3710,24 @@ impl State {
             return;
         }
 
+        // ashd: two-finger scroll over the empty canvas plane pans it.
+        {
+            let mods = self.niri.seat.get_keyboard().unwrap().modifier_state();
+            let no_mods = modifiers_from_state(mods).is_empty();
+            let horizontal = event.amount(Axis::Horizontal).unwrap_or(0.);
+            let vertical = event.amount(Axis::Vertical).unwrap_or(0.);
+            if self.canvas_scroll_pan(
+                source,
+                horizontal,
+                vertical,
+                timestamp,
+                should_handle_in_overview,
+                no_mods,
+            ) {
+                return;
+            }
+        }
+
         // Handle wheel scroll bindings.
         if source == AxisSource::Wheel {
             // If we have a scroll bind with current modifiers, then accumulate and don't pass to
@@ -4485,14 +4510,13 @@ impl State {
         }
 
         if !self.niri.is_locked() {
-            if event.fingers() == 3 {
+            // ashd: 4 fingers: up / down fire the swipe binds (overview), left / right switch
+            // workspaces; both 3 and 4 fingers decide their action once they moved far enough.
+            if event.fingers() == 3 || event.fingers() == 4 {
                 self.niri.gesture_swipe_3f_cumulative = Some((0., 0.));
-
-                // We handled this event.
-                return;
-            } else if event.fingers() == 4 {
-                self.niri.layout.overview_gesture_begin();
-                self.niri.queue_redraw_all();
+                self.niri.gesture_swipe_fingers = event.fingers();
+                self.niri.gesture_swipe_swallow = false;
+                self.niri.gesture_swipe_ws_horizontal = false;
 
                 // We handled this event.
                 return;
@@ -4533,6 +4557,7 @@ impl State {
         }
 
         let uninverted_delta_y = delta_y;
+        let raw_delta = Point::<f64, Logical>::from((delta_x, delta_y)); // ashd
 
         let device = event.device();
         if let Some(device) = (&device as &dyn Any).downcast_ref::<input::Device>() {
@@ -4542,64 +4567,49 @@ impl State {
             }
         }
 
-        let is_overview_open = self.niri.layout.is_overview_open();
-
         if let Some((cx, cy)) = &mut self.niri.gesture_swipe_3f_cumulative {
-            *cx += delta_x;
-            *cy += delta_y;
+            // ashd: the physical movement (up / down must not depend on natural scrolling).
+            *cx += raw_delta.x;
+            *cy += raw_delta.y;
 
             // Check if the gesture moved far enough to decide. Threshold copied from GNOME Shell.
             let (cx, cy) = (*cx, *cy);
-            if cx * cx + cy * cy >= 16. * 16. {
+            let threshold = gesture_ext::SWIPE_DECIDE_DISTANCE;
+            if cx * cx + cy * cy >= threshold * threshold {
                 self.niri.gesture_swipe_3f_cumulative = None;
-
-                if let Some(output) = self.niri.output_under_cursor() {
-                    if cx.abs() > cy.abs() {
-                        let output_ws = if is_overview_open {
-                            self.niri.workspace_under_cursor(true)
-                        } else {
-                            // We don't want to accidentally "catch" the wrong workspace during
-                            // animations.
-                            self.niri.output_under_cursor().and_then(|output| {
-                                let mon = self.niri.layout.monitor_for_output(&output)?;
-                                Some((output, mon.active_workspace_ref()))
-                            })
-                        };
-
-                        if let Some((output, ws)) = output_ws {
-                            let ws_id = ws.id();
-                            // ashd: on a canvas, the horizontal swipe pans in 2D instead.
-                            let canvas = ws.is_canvas() && !is_overview_open;
-                            if !(canvas && self.niri.layout.canvas_pan_gesture_begin(ws_id, true)) {
-                                let ws_idx =
-                                    self.niri.layout.find_workspace_by_id(ws_id).unwrap().0;
-                                self.niri.layout.view_offset_gesture_begin(
-                                    &output,
-                                    Some(ws_idx),
-                                    true,
-                                );
-                            }
-                        }
-                    } else {
-                        self.niri
-                            .layout
-                            .workspace_switch_gesture_begin(&output, true);
-                    }
-                }
+                // ashd: canvas pan in any direction, Mod resize, 4-finger workspace switch.
+                let fingers = self.niri.gesture_swipe_fingers;
+                self.touchpad_swipe_decide(fingers, cx, cy, event.time());
             }
+        }
+
+        // ashd: a swipe that fired a bind or does nothing: the rest of it is ours.
+        if self.niri.gesture_swipe_swallow {
+            return;
         }
 
         let timestamp = Duration::from_micros(event.time().micros());
 
         let mut handled = false;
+        // ashd: the 4-finger workspace switch follows the horizontal movement.
+        let ws_delta = if self.niri.gesture_swipe_ws_horizontal {
+            delta_x
+        } else {
+            delta_y
+        };
         let res = self
             .niri
             .layout
-            .workspace_switch_gesture_update(delta_y, timestamp, true);
+            .workspace_switch_gesture_update(ws_delta, timestamp, true);
         if let Some(output) = res {
             if let Some(output) = output {
                 self.niri.queue_redraw(&output);
             }
+            handled = true;
+        }
+
+        // ashd: gesture resize follows the fingers (not inverted by natural scrolling).
+        if self.gesture_resize_update(raw_delta) {
             handled = true;
         }
 
@@ -4659,9 +4669,17 @@ impl State {
     }
 
     fn on_gesture_swipe_end<I: InputBackend>(&mut self, event: I::GestureSwipeEndEvent) {
-        self.niri.gesture_swipe_3f_cumulative = None;
+        let deciding = self.niri.gesture_swipe_3f_cumulative.take().is_some();
+        self.niri.gesture_swipe_fingers = 0;
+        let swallowed = std::mem::take(&mut self.niri.gesture_swipe_swallow);
+        self.niri.gesture_swipe_ws_horizontal = false;
 
-        let mut handled = false;
+        // ashd: a 3/4-finger swipe that never moved far enough, fired a bind or does nothing
+        // was still ours.
+        let mut handled = deciding || swallowed;
+        if self.gesture_resize_end() {
+            handled = true;
+        }
         let res = self.niri.layout.workspace_switch_gesture_end(Some(true));
         if let Some(output) = res {
             self.niri.queue_redraw(&output);
@@ -4721,7 +4739,12 @@ impl State {
             pointer.frame(self);
         }
 
-        // ashd: pinch zooms a canvas around the cursor.
+        // ashd: Mod + pinch over a window resizes it; a pinch over the empty canvas plane zooms
+        // the canvas around the cursor.
+        self.niri.pinch_resize = false;
+        if self.touchpad_pinch_resize_begin() {
+            return;
+        }
         if self.canvas_pinch_begin(event.fingers()) {
             return;
         }
@@ -4737,6 +4760,22 @@ impl State {
     }
 
     fn on_gesture_pinch_update<I: InputBackend>(&mut self, event: I::GesturePinchUpdateEvent) {
+        // ashd: Mod + pinch resize follows the scale (the movement is ignored).
+        if self.niri.pinch_resize {
+            let sensitivity = self
+                .niri
+                .config
+                .borrow()
+                .input
+                .touchpad
+                .pinch_sensitivity
+                .map_or(1., |x| x.0);
+            if !self.gesture_resize_scale(event.scale().powf(sensitivity)) {
+                // The window went away or refused: swallow the rest of the pinch.
+                self.niri.queue_redraw_all();
+            }
+            return;
+        }
         // ashd: pinch zooms a canvas around the cursor.
         if self.canvas_pinch_update(event.scale()) {
             return;
@@ -4777,6 +4816,11 @@ impl State {
     }
 
     fn on_gesture_pinch_end<I: InputBackend>(&mut self, event: I::GesturePinchEndEvent) {
+        // ashd: Mod + pinch resize.
+        if std::mem::take(&mut self.niri.pinch_resize) {
+            self.gesture_resize_end();
+            return;
+        }
         // ashd: pinch zooms a canvas around the cursor.
         if let Some(output) = self.niri.layout.canvas_zoom_gesture_end() {
             if let Some(output) = output {
@@ -4875,6 +4919,24 @@ impl State {
             return;
         };
         let slot = evt.slot();
+
+        // ashd: native touchscreen gestures.
+        let time = Duration::from_micros(evt.time().micros());
+        match self.touch_gesture_down(slot, pos, time) {
+            gesture_ext::TouchVerdict::Deliver => (),
+            verdict => {
+                if verdict == gesture_ext::TouchVerdict::Claim {
+                    self.touch_cancel_delivered(&handle, evt.time());
+                }
+                self.niri.pointer_visibility = PointerVisibility::Disabled;
+                return;
+            }
+        }
+
+        // ashd: a client without wl_touch gets an emulated pointer.
+        if self.touch_pointer_down(slot, pos, time) {
+            return;
+        }
 
         self.niri.cancel_interrupted_release_binds();
 
@@ -4984,6 +5046,7 @@ impl State {
             self.niri.focus_layer_surface_if_on_demand(under.layer);
         };
 
+        self.niri.touch_forwarded_since_frame = true; // ashd
         handle.down(
             self,
             under.surface,
@@ -5004,6 +5067,16 @@ impl State {
         };
         let slot = evt.slot();
 
+        // ashd: native touchscreen gestures.
+        let time = Duration::from_micros(evt.time().micros());
+        if self.touch_gesture_up(slot, time) != gesture_ext::TouchVerdict::Deliver {
+            return;
+        }
+        // ashd: the emulated pointer's finger.
+        if self.touch_pointer_up(slot, time) {
+            return;
+        }
+
         if let Some(capture) = self.niri.screenshot_ui.pointer_up(Some(slot)) {
             if capture {
                 self.confirm_screenshot(true);
@@ -5013,6 +5086,7 @@ impl State {
         }
 
         let serial = SERIAL_COUNTER.next_serial();
+        self.niri.touch_forwarded_since_frame = true; // ashd
         handle.up(
             self,
             &UpEvent {
@@ -5031,6 +5105,22 @@ impl State {
         };
         let slot = evt.slot();
 
+        // ashd: native touchscreen gestures.
+        let time = Duration::from_micros(evt.time().micros());
+        match self.touch_gesture_motion(slot, pos, time) {
+            gesture_ext::TouchVerdict::Deliver => (),
+            verdict => {
+                if verdict == gesture_ext::TouchVerdict::Claim {
+                    self.touch_cancel_delivered(&handle, evt.time());
+                }
+                return;
+            }
+        }
+        // ashd: the emulated pointer's finger.
+        if self.touch_pointer_motion_event(slot, pos, time) {
+            return;
+        }
+
         if let Some(output) = self.niri.screenshot_ui.selection_output().cloned() {
             let geom = self.niri.global_space.output_geometry(&output).unwrap();
             let point = (pos - geom.loc.to_f64())
@@ -5042,6 +5132,7 @@ impl State {
         }
 
         let under = self.niri.contents_under(pos).without_scaled_input(); // ashd
+        self.niri.touch_forwarded_since_frame = true; // ashd
         handle.motion(
             self,
             under.surface,
@@ -5063,17 +5154,57 @@ impl State {
             }
         }
     }
-    fn on_touch_frame<I: InputBackend>(&mut self, _evt: I::TouchFrameEvent) {
+    fn on_touch_frame<I: InputBackend>(&mut self, evt: I::TouchFrameEvent) {
+        // ashd: a claimed touchscreen gesture moves once per frame.
+        self.touch_gesture_frame(Duration::from_micros(evt.time().micros()));
         let Some(handle) = self.niri.seat.get_touch() else {
             return;
         };
-        handle.frame(self);
+        // ashd: frames of events swallowed by a touchscreen gesture have nothing to send.
+        if std::mem::take(&mut self.niri.touch_forwarded_since_frame) {
+            handle.frame(self);
+        }
     }
     fn on_touch_cancel<I: InputBackend>(&mut self, _evt: I::TouchCancelEvent) {
+        self.touch_gesture_cancel(); // ashd
+        self.touch_pointer_cancel(); // ashd
         let Some(handle) = self.niri.seat.get_touch() else {
             return;
         };
         handle.cancel(self);
+    }
+
+    /// ashd: sends wl_touch.cancel for the touch points of a sequence a compositor gesture just
+    /// claimed. Smithay only cancels slots with events in the current frame, so each delivered
+    /// slot gets a motion to its current position first; after the cancel smithay has no focus
+    /// for these slots and sends nothing more for them.
+    fn touch_cancel_delivered(&mut self, handle: &TouchHandle<State>, time: InputTime) {
+        // ashd: an emulated mouse press of the sequence must not become a click.
+        self.touch_pointer_cancel();
+        let slots = self.niri.touch_tracker.delivered_slots();
+        self.niri.touch_tracker.mark_cancelled();
+        // The implicit `TouchDownGrab` of the delivered fingers is not in the way: its cancel
+        // cancels them at the client and ends it. Neither is the Mod + touch window move of the
+        // first finger of a Mod + pinch: its cancel ends the move.
+        let move_grab = handle
+            .with_grab(|_, grab| grab.as_any().is::<MoveGrab>())
+            .unwrap_or(false);
+        if slots.is_empty() || (gesture_ext::has_touch_grab(handle) && !move_grab) {
+            return;
+        }
+        for (slot, location) in slots {
+            handle.motion(
+                self,
+                None,
+                &TouchMotionEvent {
+                    slot,
+                    location,
+                    time,
+                },
+            );
+        }
+        handle.cancel(self);
+        self.niri.touch_forwarded_since_frame = false;
     }
 
     fn on_switch_toggle<I: InputBackend>(&mut self, evt: I::SwitchToggleEvent) {

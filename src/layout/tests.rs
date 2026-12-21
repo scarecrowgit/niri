@@ -890,6 +890,19 @@ enum CanvasInputOp {
         anchor: Option<(f64, f64)>,
     },
     ZoomEnd,
+    /// ashd: a touchscreen pinch-pan step: zoom around the old centroid, then pan by its
+    /// movement (`src/input/gesture_ext.rs`).
+    PinchPanUpdate {
+        #[proptest(strategy = "0.05f64..8f64")]
+        scale: f64,
+        #[proptest(strategy = "proptest::option::of(arbitrary_canvas_anchor())")]
+        anchor: Option<(f64, f64)>,
+        #[proptest(strategy = "-400f64..400f64")]
+        dx: f64,
+        #[proptest(strategy = "-400f64..400f64")]
+        dy: f64,
+        timestamp: Duration,
+    },
     ZoomStepAtActive {
         zoom_in: bool,
         #[proptest(strategy = "proptest::option::of(arbitrary_canvas_anchor())")]
@@ -970,6 +983,16 @@ impl CanvasInputOp {
             }
             CanvasInputOp::ZoomEnd => {
                 layout.canvas_zoom_gesture_end();
+            }
+            CanvasInputOp::PinchPanUpdate {
+                scale,
+                anchor,
+                dx,
+                dy,
+                timestamp,
+            } => {
+                layout.canvas_zoom_gesture_update(scale, anchor.map(Point::from));
+                layout.canvas_pan_gesture_update(Point::from((-dx, -dy)), timestamp, false);
             }
             CanvasInputOp::ZoomStepAtActive { zoom_in, anchor } => {
                 if let Some(ws_id) = layout.active_workspace().map(|ws| ws.id()) {

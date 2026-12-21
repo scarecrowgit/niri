@@ -40,6 +40,7 @@ use wayland_client::protocol::wl_pointer::{self, WlPointer};
 use wayland_client::protocol::wl_registry::{self, WlRegistry};
 use wayland_client::protocol::wl_seat::{self, WlSeat};
 use wayland_client::protocol::wl_surface::{self, WlSurface};
+use wayland_client::protocol::wl_touch::{self, WlTouch};
 use wayland_client::{Connection, Dispatch, Proxy as _, QueueHandle};
 
 use crate::utils::id::IdCounter;
@@ -77,6 +78,10 @@ pub struct State {
 
     pub windows: Vec<Window>,
     pub layers: Vec<LayerSurface>,
+
+    /// ashd: bind `wl_touch` when the seat has touch (off by default: the client then cannot
+    /// receive touch, like GPUI).
+    pub bind_touch: bool,
 }
 
 pub struct Window {
@@ -111,6 +116,7 @@ pub struct LayerSurface {
 pub struct Seat {
     pub keyboard: Option<Keyboard>,
     pub pointer: Option<Pointer>,
+    pub touch: Option<WlTouch>,
 }
 
 #[derive(Debug)]
@@ -118,6 +124,16 @@ pub struct Surface {
     pub keyboard_events_received: Vec<KeyboardEvent>,
     pub keyboard_events_looked_at: usize,
     pub pointer_events_received: Vec<PointerEvent>,
+    pub touch_events_received: Vec<TouchEvent>,
+}
+
+/// ashd: wl_touch events received by a surface (frames are not recorded).
+#[derive(Debug, Clone, PartialEq)]
+pub enum TouchEvent {
+    Down { id: i32, x: f64, y: f64 },
+    Up { id: i32 },
+    Motion { id: i32, x: f64, y: f64 },
+    Cancel,
 }
 
 #[derive(Debug)]
@@ -298,6 +314,7 @@ impl Client {
             activation_tokens: Vec::new(),
             windows: Vec::new(),
             layers: Vec::new(),
+            bind_touch: false,
         };
 
         Self {
@@ -369,6 +386,7 @@ impl State {
                 keyboard_events_received: Vec::new(),
                 keyboard_events_looked_at: 0,
                 pointer_events_received: Vec::new(),
+                touch_events_received: Vec::new(),
             },
         );
         surface
@@ -460,6 +478,12 @@ impl State {
     pub fn format_recent_keyboard_events(&mut self, surface: &WlSurface) -> String {
         let surface = self.surfaces.get_mut(surface).unwrap();
         surface.format_recent_keyboard_events()
+    }
+
+    /// ashd: takes the touch events the surface received so far.
+    pub fn take_touch_events(&mut self, surface: &WlSurface) -> Vec<TouchEvent> {
+        let surface = self.surfaces.get_mut(surface).unwrap();
+        std::mem::take(&mut surface.touch_events_received)
     }
 
     /// Takes the pointer events the surface received so far.
@@ -818,6 +842,15 @@ impl Dispatch<WlSeat, ()> for State {
                 } else if let Some(pointer) = data.pointer.take() {
                     pointer.proxy.release();
                 }
+
+                // ashd
+                if capabilities.contains(wl_seat::Capability::Touch) && state.bind_touch {
+                    if data.touch.is_none() {
+                        data.touch = Some(seat.get_touch(qh, seat.clone()));
+                    }
+                } else if let Some(touch) = data.touch.take() {
+                    touch.release();
+                }
             }
             wl_seat::Event::Name { .. } => (),
             _ => unreachable!(),
@@ -968,6 +1001,55 @@ impl Dispatch<WlPointer, WlSeat> for State {
             surface.pointer_events_received.push(event);
         }
     }
+}
+
+/// ashd: touch events go to the surface of their down (tracked per touch id).
+impl Dispatch<WlTouch, WlSeat> for State {
+    fn event(
+        state: &mut Self,
+        _touch: &WlTouch,
+        event: <WlTouch as wayland_client::Proxy>::Event,
+        _seat: &WlSeat,
+        _conn: &Connection,
+        _qhandle: &QueueHandle<Self>,
+    ) {
+        let (surface, event) = match event {
+            wl_touch::Event::Down {
+                surface, id, x, y, ..
+            } => {
+                TOUCH_SURFACES.with(|m| m.borrow_mut().insert(id, surface.clone()));
+                (Some(surface), TouchEvent::Down { id, x, y })
+            }
+            wl_touch::Event::Up { id, .. } => (
+                TOUCH_SURFACES.with(|m| m.borrow_mut().remove(&id)),
+                TouchEvent::Up { id },
+            ),
+            wl_touch::Event::Motion { id, x, y, .. } => (
+                TOUCH_SURFACES.with(|m| m.borrow().get(&id).cloned()),
+                TouchEvent::Motion { id, x, y },
+            ),
+            wl_touch::Event::Cancel => {
+                let surfaces: Vec<_> =
+                    TOUCH_SURFACES.with(|m| m.borrow_mut().drain().map(|(_, s)| s).collect());
+                for surface in surfaces {
+                    if let Some(surface) = state.surfaces.get_mut(&surface) {
+                        surface.touch_events_received.push(TouchEvent::Cancel);
+                    }
+                }
+                return;
+            }
+            _ => return,
+        };
+        if let Some(surface) = surface.and_then(|s| state.surfaces.get_mut(&s)) {
+            surface.touch_events_received.push(event);
+        }
+    }
+}
+
+thread_local! {
+    /// ashd: the surface of each touch point (per test thread).
+    static TOUCH_SURFACES: std::cell::RefCell<HashMap<i32, WlSurface>> =
+        std::cell::RefCell::new(HashMap::new());
 }
 
 impl Dispatch<WlCompositor, ()> for State {

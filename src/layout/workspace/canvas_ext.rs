@@ -1181,6 +1181,16 @@ impl<W: LayoutElement> Workspace<W> {
 
     /// Scale of pointer deltas for interactive resizes of a window: canvas tiles are drawn at the
     /// canvas zoom, so view deltas are divided by it.
+    /// ashd: view pixels per layout pixel of `window` for an interactive resize (the inverse of
+    /// [`Self::canvas_resize_delta`]).
+    pub fn canvas_resize_view_scale(&self, window: &W::Id) -> f64 {
+        if self.is_canvas() && self.floating.has_window(window) {
+            self.canvas_zoom()
+        } else {
+            1.
+        }
+    }
+
     pub(super) fn canvas_resize_delta(
         &self,
         window: &W::Id,

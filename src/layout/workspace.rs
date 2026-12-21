@@ -2131,6 +2131,16 @@ impl<W: LayoutElement> Workspace<W> {
         self.scrolling.view_offset_gesture_end(is_touchpad)
     }
 
+    /// ashd: [`Self::view_offset_gesture_end`] with the release time.
+    pub fn view_offset_gesture_end_at(
+        &mut self,
+        is_touchpad: Option<bool>,
+        release: Option<Duration>,
+    ) -> bool {
+        self.scrolling
+            .view_offset_gesture_end_at(is_touchpad, release)
+    }
+
     pub fn dnd_scroll_gesture_begin(&mut self) {
         self.scrolling.dnd_scroll_gesture_begin();
     }

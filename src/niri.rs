@@ -434,6 +434,28 @@ pub struct Niri {
     pub pointer_constraint_position_hint: Option<Point<f64, Logical>>,
     pub tablet_cursor_location: Option<Point<f64, Logical>>,
     pub gesture_swipe_3f_cumulative: Option<(f64, f64)>,
+    /// ashd: finger count of the touchpad swipe being decided (3 or 4).
+    pub gesture_swipe_fingers: u32,
+    /// ashd: the decided touchpad swipe fired a bind or does nothing; swallow its rest.
+    pub gesture_swipe_swallow: bool,
+    /// ashd: the decided touchpad swipe switches workspaces with its horizontal movement.
+    pub gesture_swipe_ws_horizontal: bool,
+    /// ashd: the touchpad pinch resizes a window (Mod + pinch).
+    pub pinch_resize: bool,
+    /// ashd: ongoing gesture resize (touchpad Mod+3-finger swipe, touchscreen 4-finger drag).
+    pub gesture_resize: Option<crate::input::gesture_ext::GestureResize>,
+    /// ashd: two-finger scroll over the empty canvas plane is panning it.
+    pub canvas_scroll_pan: bool,
+    /// ashd: touchscreen gesture recogniser.
+    pub touch_tracker: crate::input::gesture_ext::TouchTracker,
+    /// ashd: ends a claimed touchscreen gesture when no finger came back after all lifted.
+    pub touch_grace_timer: Option<RegistrationToken>,
+    /// ashd: the pointer emulated for a touch on a client without wl_touch.
+    pub touch_pointer: Option<crate::input::touch_pointer::TouchPointer>,
+    /// ashd: ends the emulated pointer's press after the finger lifted.
+    pub touch_pointer_timer: Option<RegistrationToken>,
+    /// ashd: a touch event was passed to the seat since the last touch frame.
+    pub touch_forwarded_since_frame: bool,
     pub overview_scroll_swipe_gesture: ScrollSwipeGesture,
     pub vertical_wheel_tracker: ScrollTracker,
     pub horizontal_wheel_tracker: ScrollTracker,
@@ -3090,6 +3112,17 @@ impl Niri {
             pointer_constraint_position_hint: None,
             tablet_cursor_location: None,
             gesture_swipe_3f_cumulative: None,
+            gesture_swipe_fingers: 0,
+            gesture_swipe_swallow: false,
+            gesture_swipe_ws_horizontal: false,
+            pinch_resize: false,
+            gesture_resize: None,
+            canvas_scroll_pan: false,
+            touch_tracker: Default::default(),
+            touch_grace_timer: None,
+            touch_pointer: None,
+            touch_pointer_timer: None,
+            touch_forwarded_since_frame: false,
             overview_scroll_swipe_gesture: ScrollSwipeGesture::new(),
             vertical_wheel_tracker: ScrollTracker::new(120),
             horizontal_wheel_tracker: ScrollTracker::new(120),

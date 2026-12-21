@@ -709,6 +709,44 @@ mod tests {
     }
 
     #[test]
+    fn parse_swipe_triggers() {
+        // ashd: discrete 4-finger swipes of the touchpad and the touchscreen.
+        let config = do_parse(
+            r#"
+            binds {
+                TouchpadSwipe4Up { toggle-overview; }
+                TouchpadSwipe4Down { close-overview; }
+                touchscreenswipe4up { open-overview; }
+                Mod+TouchscreenSwipe4Down hotkey-overlay-title="Close" { close-overview; }
+            }
+            "#,
+        );
+        let triggers: Vec<_> = config.binds.0.iter().map(|b| b.key.trigger).collect();
+        assert_eq!(
+            triggers,
+            [
+                Trigger::TouchpadSwipe4Up,
+                Trigger::TouchpadSwipe4Down,
+                Trigger::TouchscreenSwipe4Up,
+                Trigger::TouchscreenSwipe4Down,
+            ]
+        );
+        assert!(triggers.iter().all(|t| t.is_swipe() && !t.is_scroll()));
+        assert_eq!(config.binds.0[3].key.modifiers, Modifiers::COMPOSITOR);
+
+        assert_parse_error(
+            r#"
+            binds {
+                TouchpadSwipe4Up {
+                    release { toggle-overview; }
+                }
+            }
+            "#,
+            "release sections are not supported for swipe binds",
+        );
+    }
+
+    #[test]
     fn parse_bind_repeat_on_release_only() {
         // A release-only bind has no press action to repeat, so repeat=true is rejected.
         assert_parse_error(

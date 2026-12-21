@@ -128,10 +128,10 @@ impl CanvasActionHook {
 }
 
 impl State {
-    /// Starts a canvas pinch zoom if a touchpad pinch begins over a canvas workspace: with 3 or
-    /// more fingers, with the Mod key held, or over the empty plane. Two-finger pinches over
-    /// windows go to the window as usual.
-    pub fn canvas_pinch_begin(&mut self, fingers: u32) -> bool {
+    /// Starts a canvas pinch zoom if a touchpad pinch begins over the empty plane of a canvas
+    /// workspace (Mod or not). Pinches over windows go to the window as usual (Mod + pinch over a
+    /// window resizes it, see `touchpad_pinch_resize_begin`).
+    pub fn canvas_pinch_begin(&mut self, _fingers: u32) -> bool {
         if self.niri.is_locked()
             || self.niri.layout.is_overview_open()
             || self.niri.screenshot_ui.is_open()
@@ -144,11 +144,7 @@ impl State {
             return false;
         };
 
-        let mod_key = self.backend.mod_key(&self.niri.config.borrow());
-        let mods = self.niri.seat.get_keyboard().unwrap().modifier_state();
-        let mod_down = modifiers_from_state(mods).contains(mod_key.to_modifiers());
-        let over_window = self.niri.pointer_contents.window.is_some();
-        if !(fingers >= 3 || mod_down || !over_window) {
+        if !super::gesture_ext::is_empty_plane(&self.niri.pointer_contents) {
             return false;
         }
 
