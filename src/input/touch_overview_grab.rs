@@ -1,4 +1,4 @@
-use std::cell::Cell;
+use std::cell::Cell; // ashd
 use std::time::Duration;
 
 use smithay::backend::input::InputTime;
@@ -70,7 +70,7 @@ impl TouchOverviewGrab {
             workspace_matched_narrow,
             window,
             gesture: GestureState::Recognizing,
-            taken_over_at: Cell::new(None),
+            taken_over_at: Cell::new(None), // ashd
             new_location: location,
             event_timestamp: None,
         }

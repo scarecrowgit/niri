@@ -748,7 +748,7 @@ impl Options {
             layout: config.layout.clone(),
             animations: config.animations.clone(),
             gestures: config.gestures,
-            overview: config.overview.clone(),
+            overview: config.overview.clone(), // ashd: it is not Copy
             blur: config.blur,
             disable_resize_throttling: config.debug.disable_resize_throttling,
             disable_transactions: config.debug.disable_transactions,

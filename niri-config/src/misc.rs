@@ -118,7 +118,7 @@ impl MergeWith<ClipboardPart> for Clipboard {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq)] // ashd: not Copy, workspace_label has a string
 pub struct Overview {
     pub zoom: f64,
     pub backdrop_color: Color,
@@ -138,7 +138,7 @@ impl Default for Overview {
     }
 }
 
-#[derive(knuffel::Decode, Debug, Clone, PartialEq)]
+#[derive(knuffel::Decode, Debug, Clone, PartialEq)] // ashd: not Copy
 pub struct OverviewPart {
     #[knuffel(child, unwrap(argument))]
     pub zoom: Option<FloatOrInt<0, 1>>,

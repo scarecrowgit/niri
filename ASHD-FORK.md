@@ -4,7 +4,11 @@ This branch (`ashd`) is a fork of upstream niri (base: `73a04441`, v26.04+). It 
 per-workspace **infinite canvas** window mode next to niri's scrolling strip. Everything else
 behaves exactly like upstream: with the default config, and on any workspace that never enters
 canvas mode, layout and rendering go through the same code paths with bit-identical numbers.
-The one exception is niri's overview, whose zoom fits the workspaces (see "Overview").
+The exceptions are in and around niri's overview (see "Overview"): its zoom fits the workspaces, the row
+of workspaces stops at its ends, neighbours part under a dragged window and move to their new places
+when workspaces come and go, the focus ring is wider and only on one window, and the backdrop has its
+colour only there. The touchpad and touchscreen gestures changed too: a vertical four-finger swipe
+follows the fingers (see "Touchpad and touchscreen gestures").
 
 The fork is kept rebasable: new logic lives in new files, and edits in upstream files are short
 and marked with a `// ashd:` comment (or a `ashd:` doc comment on new fields).
@@ -1893,8 +1897,8 @@ Touchscreen (the common movement of the fingers drives everything):
   (`Niri::touch_grace_timer`); a finger landing in time removes the timer and continues. The
   timer (`State::touch_gesture_grace_expired`), or the next touch-down if its event time is
   later than the grace (the timer had no chance to run), or a touch-down while gestures are
-  not allowed (locked, a touch grab, ..., but not just the overview), ends the gesture with `lifted_at` as release time:
-  `canvas_pan_gesture_end(Some(lifted_at))`, and the new `view_offset_gesture_end_at` /
+  not allowed (locked, a touch grab, ..., but not just the overview), ends the gesture with
+  `lifted_at` as release time: `canvas_pan_gesture_end(Some(lifted_at))`, and the new `view_offset_gesture_end_at` /
   `workspace_switch_gesture_end_at` (layout, monitor, workspace, scrolling), which take the
   release time instead of "now" for the idle sample they add to the swipe tracker; otherwise
   the 80 ms wait would halve the release velocity of a strip swipe. The overview has
@@ -2038,7 +2042,8 @@ TouchscreenSwipe4Down}`, `Trigger::is_swipe`. `gesture_ext`: `classify_touchpad_
 `swipe_trigger_has_bind`, `gesture_resize_begin_pinch`, `gesture_resize_scale`,
 `touchpad_pinch_resize_begin`. `Layout`: `overview_gesture_begin_with`, `overview_gesture_end_at`,
 `view_offset_gesture_end_at`, `workspace_switch_gesture_end_at` (the last two also on
-`Monitor`, `Workspace`, `ScrollingSpace`). `Niri` fields: `gesture_swipe_fingers`, `gesture_resize`,
+`Monitor`, `Workspace`, `ScrollingSpace`). `Niri` fields: `gesture_swipe_fingers`,
+`gesture_swipe_undecided_up`, `gesture_resize`,
 `canvas_scroll_pan`, `touch_tracker`, `touch_grace_timer`, `touch_forwarded_since_frame`,
 `gesture_swipe_swallow`, `gesture_swipe_ws_horizontal`, `pinch_resize`. `Layout`:
 `interactive_resize_view_size`; `Workspace::canvas_resize_view_scale`. No IPC changes; config:
@@ -2050,7 +2055,7 @@ the four triggers.
 | --- | --- |
 | `src/input/gesture_ext.rs` (new) | everything above, plus unit tests of the classification and the touch tracker |
 | `src/input/mod.rs` | swipe begin/update/end, scroll pan hook in `on_pointer_axis`, `on_touch_*` verdicts, per-frame sampling in `on_touch_frame`, `touch_cancel_delivered`, frame skipping, device removal |
-| `src/niri.rs` | the six `Niri` fields |
+| `src/niri.rs` | the `Niri` fields above |
 | `src/layout/{mod,monitor,workspace,scrolling}.rs` | `view_offset_gesture_end_at` / `workspace_switch_gesture_end_at` / `overview_gesture_end_at` (release time); test-only `has_view_offset_gesture` / `has_workspace_switch_gesture` |
 | `src/tests/ashd_gestures.rs` (new) | fixture tests (below) |
 | `src/tests/ashd_touch_replay.rs` (new), `src/tests/fixtures/surface-touch-trace.json` (new) | replay of the real touchscreen recording through `on_touch_*` |
@@ -2158,8 +2163,8 @@ zoom = min(1 / (1.1 * rows), 1 / widest), between min(0.3, overview.zoom) and ov
 - The zoom is chosen when the overview starts to open, by the key or the gesture, and again when
   workspaces, columns, the output size or the config change. While the overview is on screen it
   changes with the `overview-open-close` animation, never by a jump; `off` makes it immediate.
-- It does not change on any monitor while a window is dragged, so the places to drop it stay
-  where they are; it catches up after the drop. Opening the overview in the middle of a drag still
+- It gets no new target on any monitor while a window is dragged, so the places to drop it stay
+  where they are (an animation that is running already finishes); it catches up after the drop. Opening the overview in the middle of a drag still
   picks a zoom. A drag and drop between apps does not hold it.
 - A dragged window is drawn, hit-tested and dropped at the zoom of the output it is over, so it
   changes size when it crosses to an output with another zoom and stays under the pointer.
@@ -2287,8 +2292,12 @@ apart, and the insert hint fills the room:
 The state follows the insert hint, which `Layout::advance_animations` now updates for all outputs.
 An output whose neighbours start to move is redrawn even if the dragged window has left it.
 
-Known limits: moving a column with a key across the open gap in the middle of a drag makes it change
-sides at once.
+Known limits:
+
+- Moving a column with a key across the open gap in the middle of a drag makes it change sides at once.
+- What takes a lasting position from the columns while they are parted takes the drawn one, up to
+  `COLUMN_PART` off: in the middle of a drag, switching the workspace to a canvas, making a window
+  float, or a dialog that opens over a tiled window.
 
 | File | Change |
 | --- | --- |
@@ -2379,6 +2388,10 @@ There is no bind for it. Ids without a window are ignored.
 
 A dimmed tile is drawn through an offscreen texture, as one with the opacity of an interactive move
 is. A tile that is not dimmed (any more) is drawn as before.
+
+Known limits: a dimmed window has no background effects other than the xray ones while the search lasts
+(an offscreen texture has nothing behind it to blur). The tab indicator of a tabbed column stays bright
+next to a dimmed window.
 
 | File | Change |
 | --- | --- |
