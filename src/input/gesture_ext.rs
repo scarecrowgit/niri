@@ -19,6 +19,7 @@ use smithay::utils::{IsAlive, Logical, Point};
 use smithay::wayland::shell::wlr_layer::Layer;
 
 use crate::input::move_grab::MoveGrab;
+use crate::input::swipe_tracker::SwipeTracker;
 use crate::input::touch_overview_grab::TouchOverviewGrab;
 use crate::niri::{PointContents, State};
 use crate::utils::ResizeEdge;
@@ -351,6 +352,8 @@ pub struct TouchTracker {
     no_pan_lift: Option<Duration>,
     /// Movement since the claim, for the decision.
     pub decide_acc: Point<f64, Logical>,
+    /// The upward part of it over time, for the overview gesture.
+    decide_up: SwipeTracker,
     pub decide_log_scale: f64,
     /// Canvas mode: pinch zoom state.
     pub zoom_log_scale: f64,
@@ -481,6 +484,8 @@ impl TouchTracker {
         self.plane_candidate = false;
         self.mode = Some(TouchMode::Pending);
         self.decide_acc = Point::from((0., 0.));
+        self.decide_up = SwipeTracker::new();
+        self.decide_up.push(0., time);
         self.decide_log_scale = 0.;
         self.zoom_log_scale = 0.;
         self.zoom_active = false;
@@ -887,7 +892,8 @@ impl State {
                     self.fire_swipe_trigger(trigger, time);
                     self.niri.gesture_swipe_swallow = true;
                 } else {
-                    self.niri.gesture_swipe_swallow = !self.overview_swipe_begin(up);
+                    let moved = std::mem::take(&mut self.niri.gesture_swipe_undecided_up);
+                    self.niri.gesture_swipe_swallow = !self.overview_swipe_begin(up, moved);
                 }
             }
             SwipeAction::Ignore => self.niri.gesture_swipe_swallow = true,
@@ -916,14 +922,14 @@ impl State {
         }
     }
 
-    /// Starts opening or closing niri's own overview with the fingers. `false` for a swipe down
-    /// with the overview closed: it has nothing to close, and the gesture would report the
-    /// overview as open until it ends.
-    fn overview_swipe_begin(&mut self, up: bool) -> bool {
+    /// Starts opening or closing niri's own overview with the fingers, which `moved` this much
+    /// until their direction was decided. `false` for a swipe down with the overview closed: it
+    /// has nothing to close, and the gesture would report the overview as open until it ends.
+    fn overview_swipe_begin(&mut self, up: bool, moved: SwipeTracker) -> bool {
         if !up && !self.niri.layout.is_overview_open() {
             return false;
         }
-        self.niri.layout.overview_gesture_begin();
+        self.niri.layout.overview_gesture_begin_with(moved);
         self.niri.queue_redraw_all();
         true
     }
@@ -1426,6 +1432,7 @@ impl State {
         if self.niri.touch_tracker.mode == Some(TouchMode::Pending) {
             let t = &mut self.niri.touch_tracker;
             t.decide_acc += delta;
+            t.decide_up.push(-delta.y, time);
             t.decide_log_scale += ratio.ln();
             t.decide_extent += extent_delta;
             let ready = if t.mod_pinch {
@@ -1451,9 +1458,10 @@ impl State {
                     TouchMode::Canvas
                     | TouchMode::StripHorizontal
                     | TouchMode::StripVertical
-                    | TouchMode::WorkspaceHorizontal
-                    | TouchMode::Overview,
+                    | TouchMode::WorkspaceHorizontal,
                 ) => delta = acc,
+                // The gesture began with it (`decide_up`).
+                Some(TouchMode::Overview) => delta = Point::from((0., 0.)),
                 Some(TouchMode::PinchResize) => {
                     extent_delta = self.niri.touch_tracker.decide_extent;
                 }
@@ -1612,8 +1620,11 @@ impl State {
                     if self.swipe_trigger_has_bind(trigger) {
                         self.fire_swipe_trigger(trigger, input_time);
                         mode = TouchMode::Fired;
-                    } else if self.overview_swipe_begin(kind == TouchKind::SwipeUp) {
-                        mode = TouchMode::Overview;
+                    } else {
+                        let moved = std::mem::take(&mut self.niri.touch_tracker.decide_up);
+                        if self.overview_swipe_begin(kind == TouchKind::SwipeUp, moved) {
+                            mode = TouchMode::Overview;
+                        }
                     }
                 }
                 TouchKind::WorkspaceHorizontal => {

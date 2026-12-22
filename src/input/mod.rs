@@ -52,6 +52,7 @@ use self::pick_color_grab::PickColorGrab;
 use self::pick_window_grab::PickWindowGrab;
 use self::resize_grab::ResizeGrab;
 use self::spatial_movement_grab::SpatialMovementGrab;
+use self::swipe_tracker::SwipeTracker;
 #[cfg(feature = "dbus")]
 use crate::dbus::freedesktop_a11y::KbMonBlock;
 #[cfg(feature = "dbus")]
@@ -4515,6 +4516,9 @@ impl State {
             // moved far enough.
             if event.fingers() == 3 || event.fingers() == 4 {
                 self.niri.gesture_swipe_3f_cumulative = Some((0., 0.));
+                let mut up = SwipeTracker::new();
+                up.push(0., Duration::from_micros(event.time().micros()));
+                self.niri.gesture_swipe_undecided_up = up;
                 self.niri.gesture_swipe_fingers = event.fingers();
                 self.niri.gesture_swipe_swallow = false;
                 self.niri.gesture_swipe_ws_horizontal = false;
@@ -4572,6 +4576,9 @@ impl State {
             // ashd: the physical movement (up / down must not depend on natural scrolling).
             *cx += raw_delta.x;
             *cy += raw_delta.y;
+            self.niri
+                .gesture_swipe_undecided_up
+                .push(-raw_delta.y, Duration::from_micros(event.time().micros()));
 
             // Check if the gesture moved far enough to decide. Threshold copied from GNOME Shell.
             let (cx, cy) = (*cx, *cy);
@@ -4581,9 +4588,8 @@ impl State {
                 // ashd: canvas pan in any direction, Mod resize, 4-finger workspace switch.
                 let fingers = self.niri.gesture_swipe_fingers;
                 self.touchpad_swipe_decide(fingers, cx, cy, event.time());
-                // The overview follows the fingers from where they landed: this event brings
-                // all the movement up to the decision.
-                uninverted_delta_y = cy;
+                // An overview gesture began with all the movement so far, this event's too.
+                uninverted_delta_y = 0.;
             }
         }
 

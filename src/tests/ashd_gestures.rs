@@ -1377,6 +1377,108 @@ fn touch_window_drag_in_the_overview_wins_over_four_fingers() {
     assert!(f.niri().layout.is_overview_open());
 }
 
+/// Short vertical four-finger swipes that end soon after their direction was decided (16 units):
+/// a slow nudge at 100 units per second, and a flick at 1500.
+const SLOW_NUDGE: ShortSwipe = ShortSwipe {
+    interval: 10,
+    step: 1.,
+    steps: 17,
+};
+const SHORT_FLICK: ShortSwipe = ShortSwipe {
+    interval: 8,
+    step: 12.,
+    steps: 2,
+};
+
+#[derive(Debug, Clone, Copy)]
+struct ShortSwipe {
+    /// Milliseconds between the updates, and from the last one to the release.
+    interval: u64,
+    /// Movement of one update.
+    step: f64,
+    steps: u32,
+}
+
+/// Makes the short swipe on an open (`open`) or closed overview, on the touchscreen or the
+/// touchpad, towards the other state. Returns whether the overview is open afterwards.
+fn overview_open_after(swipe: ShortSwipe, touchscreen: bool, open: bool) -> bool {
+    let (mut f, id, _) = set_up_overview();
+    if !open {
+        f.niri().layout.close_overview();
+        f.niri_complete_animations();
+    }
+    move_pointer(&mut f, id, PLANE);
+    let ShortSwipe {
+        interval,
+        step,
+        steps,
+    } = swipe;
+    let dy = if open { step } else { -step };
+    let released = 13 + interval * u64::from(steps + 1);
+    // The touchpad gesture ends "now".
+    f.niri().clock.set_unadjusted(ms(released));
+
+    if touchscreen {
+        let first = (700., 500.);
+        hand_down(&mut f, 1, 4, first);
+        for i in 1..=steps {
+            let t = 13 + interval * u64::from(i);
+            hand_move(&mut f, t, 4, first, (0., dy * f64::from(i)));
+        }
+        assert_eq!(f.niri().touch_tracker.mode, Some(TouchMode::Overview));
+    } else {
+        let state = f.niri_state();
+        state.process_input_event(InputEvent::<TestInputBackend>::GestureSwipeBegin {
+            event: gesture(13, 4, 0., 0., 1.),
+        });
+        for i in 1..=steps {
+            state.process_input_event(InputEvent::<TestInputBackend>::GestureSwipeUpdate {
+                event: gesture(13 + interval * u64::from(i), 4, 0., dy, 1.),
+            });
+        }
+    }
+    let moved = dy * f64::from(steps) / OVERVIEW_SWIPE;
+    assert_progress(&mut f, if open { 1. - moved } else { -moved });
+
+    if touchscreen {
+        hand_up(&mut f, released, 4);
+        grace_expires(&mut f);
+    } else {
+        f.niri_state()
+            .process_input_event(InputEvent::<TestInputBackend>::GestureSwipeEnd {
+                event: gesture(released, 4, 0., 0., 1.),
+            });
+    }
+    f.niri_complete_animations();
+    f.niri().layout.is_overview_open()
+}
+
+#[test]
+fn four_finger_slow_nudge_gesture_leaves_the_overview_as_it_was() {
+    let mut wrong = Vec::new();
+    for touchscreen in [false, true] {
+        for open in [false, true] {
+            if overview_open_after(SLOW_NUDGE, touchscreen, open) != open {
+                wrong.push((touchscreen, open));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "flipped (touchscreen, open): {wrong:?}");
+}
+
+#[test]
+fn four_finger_short_flick_gesture_opens_and_closes_the_overview() {
+    let mut wrong = Vec::new();
+    for touchscreen in [false, true] {
+        for open in [false, true] {
+            if overview_open_after(SHORT_FLICK, touchscreen, open) == open {
+                wrong.push((touchscreen, open));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "ignored (touchscreen, open): {wrong:?}");
+}
+
 #[test]
 fn touchpad_four_finger_horizontal_swipe_switches_workspace() {
     for mode in ["canvas", "strip"] {

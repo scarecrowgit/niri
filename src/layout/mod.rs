@@ -3951,11 +3951,18 @@ impl<W: LayoutElement> Layout<W> {
     }
 
     pub fn overview_gesture_begin(&mut self) {
+        self.overview_gesture_begin_with(SwipeTracker::new());
+    }
+
+    /// ashd: [`Self::overview_gesture_begin`] with the movement (up is positive) made before the
+    /// gesture was recognised. It counts from the next update on, for the position and, with the
+    /// times it was made at, for the velocity.
+    pub fn overview_gesture_begin_with(&mut self, tracker: SwipeTracker) {
         self.overview_open = true;
 
         let value = self.overview_progress.take().map_or(0., |p| p.value());
         let gesture = OverviewGesture {
-            tracker: SwipeTracker::new(),
+            tracker,
             start: value,
             value,
         };

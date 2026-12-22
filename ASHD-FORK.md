@@ -1811,8 +1811,11 @@ Touchscreen (the common movement of the fingers drives everything):
   ones as before, and the workspace switch with the adjusted vertical delta, or the horizontal
   one when `Niri::gesture_swipe_ws_horizontal` (4 fingers left / right). A swipe that fired a
   bind or does nothing sets `Niri::gesture_swipe_swallow`: its updates and end go nowhere.
-  The overview gesture gets the raw vertical movement, with the deciding event all of it since
-  the fingers landed.
+  The overview gesture gets the raw vertical movement. What came before the decision is
+  collected in a `SwipeTracker` with its event times (`Niri::gesture_swipe_undecided_up`,
+  `TouchTracker::decide_up`) that the gesture starts with (`Layout::overview_gesture_begin_with`):
+  it counts once for the position, and at its real speed for the velocity, so a slow nudge that
+  ends just after the decision is not taken for a flick.
 - Vertical 4-finger swipes: `State::swipe_trigger_has_bind(trigger)` looks the trigger up like
   a pointer bind (`find_pointer_bind`, current modifiers). With a bind
   `State::fire_swipe_trigger(trigger, time)` runs it once with `handle_bind` and the rest of
@@ -2010,7 +2013,7 @@ TouchscreenSwipe4Down}`, `Trigger::is_swipe`. `gesture_ext`: `classify_touchpad_
 `touchpad_swipe_decide[_with]`, `gesture_resize_{begin,update,end}`, `canvas_scroll_pan`,
 `touch_gesture_{down,motion,up,frame,cancel,grace_expired}`, `fire_swipe_trigger`,
 `swipe_trigger_has_bind`, `gesture_resize_begin_pinch`, `gesture_resize_scale`,
-`touchpad_pinch_resize_begin`. `Layout`: `overview_gesture_end_at`,
+`touchpad_pinch_resize_begin`. `Layout`: `overview_gesture_begin_with`, `overview_gesture_end_at`,
 `view_offset_gesture_end_at`, `workspace_switch_gesture_end_at` (the last two also on
 `Monitor`, `Workspace`, `ScrollingSpace`). `Niri` fields: `gesture_swipe_fingers`, `gesture_resize`,
 `canvas_scroll_pan`, `touch_tracker`, `touch_grace_timer`, `touch_forwarded_since_frame`,

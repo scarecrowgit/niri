@@ -146,6 +146,7 @@ use crate::handlers::{configure_lock_surface, XDG_ACTIVATION_TOKEN_TIMEOUT};
 use crate::input::pick_color_grab::PickColorGrab;
 use crate::input::scroll_swipe_gesture::ScrollSwipeGesture;
 use crate::input::scroll_tracker::ScrollTracker;
+use crate::input::swipe_tracker::SwipeTracker;
 use crate::input::{
     apply_libinput_settings, mods_with_finger_scroll_binds, mods_with_horizontal_wheel_binds,
     mods_with_mouse_binds, mods_with_tablet_stylus_binds, mods_with_vertical_wheel_binds,
@@ -434,6 +435,8 @@ pub struct Niri {
     pub pointer_constraint_position_hint: Option<Point<f64, Logical>>,
     pub tablet_cursor_location: Option<Point<f64, Logical>>,
     pub gesture_swipe_3f_cumulative: Option<(f64, f64)>,
+    /// ashd: the upward movement of a touchpad swipe until its direction is decided.
+    pub gesture_swipe_undecided_up: SwipeTracker,
     /// ashd: finger count of the touchpad swipe being decided (3 or 4).
     pub gesture_swipe_fingers: u32,
     /// ashd: the decided touchpad swipe fired a bind or does nothing; swallow its rest.
@@ -3112,6 +3115,7 @@ impl Niri {
             pointer_constraint_position_hint: None,
             tablet_cursor_location: None,
             gesture_swipe_3f_cumulative: None,
+            gesture_swipe_undecided_up: SwipeTracker::new(),
             gesture_swipe_fingers: 0,
             gesture_swipe_swallow: false,
             gesture_swipe_ws_horizontal: false,
