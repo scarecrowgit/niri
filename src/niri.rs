@@ -4727,7 +4727,9 @@ impl Niri {
     pub fn refresh_layout(&mut self) {
         let layout_is_active = match &self.keyboard_focus {
             KeyboardFocus::Layout { .. } => true,
-            KeyboardFocus::LayerShell { .. } => false,
+            // ashd: in the overview the shell's search field has the keyboard, and what it does is
+            // for the active window. While the overview closes too, or the ring would flash.
+            KeyboardFocus::LayerShell { .. } => self.layout.is_overview_on_screen(),
 
             // Draw layout as active in these cases to reduce unnecessary window animations.
             // There's no confusion because these are both fullscreen modes.
@@ -4740,6 +4742,12 @@ impl Niri {
             KeyboardFocus::Overview => true,
             KeyboardFocus::Mru => true,
         };
+
+        // ashd: once the overview has closed under a surface with the keyboard, nothing else draws
+        // the ring without the focus.
+        if self.layout.is_active() != layout_is_active {
+            self.queue_redraw_all();
+        }
 
         self.layout.refresh(layout_is_active);
     }

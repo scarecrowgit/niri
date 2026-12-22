@@ -2978,6 +2978,7 @@ impl<W: LayoutElement> Layout<W> {
 
         self.update_render_elements_time = self.clock.now();
 
+        self.update_dragged_ring_zoom(); // ashd
         let zoom = self.interactive_move_overview_zoom(); // ashd
         if let Some(InteractiveMoveState::Moving(move_)) = &mut self.interactive_move {
             if output.is_none_or(|output| move_.output == *output) {

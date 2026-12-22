@@ -9,6 +9,7 @@ use super::monitor::{InsertPosition, InsertWorkspace};
 use super::overview_ext::{COLUMN_PART, DIMMED_ALPHA, WS_PART};
 use super::*;
 
+mod ring;
 mod row;
 
 /// The zoom at which two and three workspaces fill the height (each with its gap, 0.1 of it).

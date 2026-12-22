@@ -2,6 +2,8 @@ use std::iter::zip;
 
 use niri_config::{CornerRadius, Gradient, GradientRelativeTo};
 use smithay::backend::renderer::element::{Element as _, Kind};
+#[cfg(test)]
+use smithay::backend::renderer::Color32F; // ashd
 use smithay::utils::{Logical, Point, Rectangle, Size};
 
 use crate::niri_render_elements;
@@ -24,6 +26,9 @@ pub struct FocusRing {
     gap: f64,
     /// ashd: the last update drew a spinning active gradient ([`super::ring_spin`]).
     spinning: bool,
+    /// ashd: how much wider than configured it is drawn, and how much closer to the window.
+    extra_width: f64,
+    gap_cut: f64,
 }
 
 niri_render_elements! {
@@ -47,6 +52,8 @@ impl FocusRing {
             thicken_corners: true,
             gap: 0.,
             spinning: false,
+            extra_width: 0.,
+            gap_cut: 0.,
         }
     }
 
@@ -72,11 +79,11 @@ impl FocusRing {
         scale: f64,
         alpha: f32,
     ) {
-        let width = self.config.width;
+        let width = self.width();
 
         // ashd: with a gap, the ring goes around the window grown by the gap on every side,
         // with concentric corners, and is always drawn as a border (never as a background).
-        let gap = self.config.gap.max(0.);
+        let gap = (self.config.gap - self.gap_cut).max(0.);
         self.gap = gap;
         let (win_size, view_rect, is_border, radius) = if gap > 0. {
             let grow = |r: f32| {
@@ -306,7 +313,16 @@ impl FocusRing {
     }
 
     pub fn width(&self) -> f64 {
-        self.config.width
+        self.config.width + self.extra_width // ashd
+    }
+
+    /// ashd: draws it `extra` wider than configured from the next update on. It takes room from its
+    /// own gap for that where it would stick out of the window by more than `max_reach` otherwise.
+    pub fn set_extra_width(&mut self, extra: f64, max_reach: f64) {
+        self.extra_width = extra;
+        let niri_config::FocusRing { width, gap, .. } = self.config;
+        // Something of the gap stays: with it the ring is always drawn as a frame.
+        self.gap_cut = (gap + width + extra - max_reach).clamp(0., extra.min(gap * 0.75).max(0.));
     }
 
     pub fn is_off(&self) -> bool {
@@ -316,6 +332,18 @@ impl FocusRing {
     /// ashd: the ring shows a spinning gradient: its tile needs a frame every refresh.
     pub fn is_spinning(&self) -> bool {
         self.spinning && !self.config.off
+    }
+
+    /// ashd: how far around the window the last update has drawn it.
+    #[cfg(test)]
+    pub fn reach(&self) -> f64 {
+        self.gap - self.locations[0].y
+    }
+
+    /// ashd: the colour of the last update.
+    #[cfg(test)]
+    pub fn drawn_color(&self) -> Color32F {
+        self.buffers[0].color()
     }
 
     pub fn set_thicken_corners(&mut self, value: bool) {

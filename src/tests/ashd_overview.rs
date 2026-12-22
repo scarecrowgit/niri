@@ -9,15 +9,19 @@ use smithay::backend::renderer::element::{Element as _, Id};
 use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::desktop::Window;
 use smithay::output::Output;
+use smithay::reexports::wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::Layer;
+use smithay::reexports::wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::{
+    Anchor, KeyboardInteractivity,
+};
 use smithay::utils::{Physical, Point, Rectangle, Scale, Size, Transform};
 use wayland_client::protocol::wl_pointer;
 use wayland_client::protocol::wl_surface::WlSurface;
 
-use super::client::ClientId;
+use super::client::{ClientId, LayerConfigureProps};
 use super::*;
 use crate::layout::tile::TileRenderElement;
 use crate::layout::Layout;
-use crate::niri::{Niri, RedrawState, State};
+use crate::niri::{KeyboardFocus, Niri, RedrawState, State};
 use crate::protocols::ext_workspace::ExtWorkspaceHandler as _;
 use crate::render_helpers::xray::XrayPos;
 use crate::render_helpers::{render_to_vec, RenderCtx, RenderTarget};
@@ -745,4 +749,100 @@ fn egl_highlight_dims_everything_of_a_tile() {
     let (after, is_picture) = draw_tile(&mut f);
     assert!(!is_picture);
     assert_eq!(after, full);
+}
+
+/// Maps a surface at the top of the active output that takes the keyboard, like the search field of
+/// the shell.
+fn map_search_field(f: &mut Fixture, id: ClientId) -> WlSurface {
+    let layer = f.client(id).create_layer(None, Layer::Overlay, "search");
+    let surface = layer.surface.clone();
+    layer.set_configure_props(LayerConfigureProps {
+        anchor: Some(Anchor::Top),
+        size: Some((300, 50)),
+        kb_interactivity: Some(KeyboardInteractivity::Exclusive),
+        ..Default::default()
+    });
+    layer.commit();
+    f.roundtrip(id);
+
+    let layer = f.client(id).layer(&surface);
+    layer.attach_new_buffer();
+    layer.set_size(300, 50);
+    layer.ack_last_and_commit();
+    f.double_roundtrip(id);
+    assert!(matches!(
+        f.niri().keyboard_focus,
+        KeyboardFocus::LayerShell { .. }
+    ));
+    surface
+}
+
+/// Whether the focus ring of each window has the colour of the active one, by workspace. Out of
+/// date for workspaces that are off screen.
+fn active_rings(f: &mut Fixture) -> Vec<bool> {
+    f.niri().update_render_elements(None);
+    let workspaces = f.niri().layout.workspaces();
+    let tiles = workspaces.flat_map(|(_, _, ws)| ws.tiles());
+    let rings = tiles.map(|tile| {
+        let ring = tile.focus_ring();
+        let active = ring.config().active_color.into();
+        let inactive = ring.config().inactive_color.into();
+        assert!([active, inactive].contains(&ring.drawn_color()));
+        ring.drawn_color() == active
+    });
+    rings.collect()
+}
+
+#[test]
+fn ring_stays_active_in_the_overview_while_a_surface_has_the_keyboard() {
+    let config = "animations { overview-open-close { duration-ms 1000; curve \"linear\"; }; }";
+    let mut f = Fixture::with_config(Config::parse_mem(config).unwrap());
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    for idx in 0..2 {
+        f.niri().layout.switch_workspace(idx);
+        f.niri_complete_animations();
+        map_window(&mut f, id, (400, 400));
+    }
+    f.niri_complete_animations();
+    f.double_roundtrip(id);
+    assert!(active_rings(&mut f)[1]);
+
+    // The surface takes the keyboard, and the ring with it, until the overview is there.
+    let surface = map_search_field(&mut f, id);
+    assert!(!active_rings(&mut f)[1]);
+    let check = |f: &mut Fixture, expected: [bool; 2], what: &str| {
+        // What the event loop does before it draws.
+        f.niri_state().refresh_and_flush_clients();
+        assert_eq!(active_rings(f), expected, "{what}");
+    };
+
+    // In the overview it shows where the keys go: to one window.
+    f.niri().layout.open_overview();
+    f.niri_state().refresh_and_flush_clients();
+    assert!(active_rings(&mut f)[1]);
+    f.niri_complete_animations();
+    check(&mut f, [false, true], "open");
+    f.niri().layout.switch_workspace(0);
+    check(&mut f, [true, false], "on its way to the first workspace");
+    f.niri_complete_animations();
+    check(&mut f, [true, false], "on the first workspace");
+
+    f.niri().layout.close_overview();
+    check(&mut f, [true, false], "closing");
+    f.niri_complete_animations();
+    let output = f.niri_output(1);
+    is_redraw_queued(f.niri(), &output);
+    let frames_before = frames(&mut f, &output);
+    f.niri_state().refresh_and_flush_clients();
+    assert!(!active_rings(&mut f)[0]);
+    // The last frame had the ring, and nothing else changes on the screen.
+    assert!(frames(&mut f, &output) > frames_before);
+
+    // And back when the surface goes away.
+    let layer = f.client(id).layer(&surface);
+    layer.attach_null();
+    layer.commit();
+    f.double_roundtrip(id);
+    assert!(active_rings(&mut f)[0]);
 }

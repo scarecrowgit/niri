@@ -2201,6 +2201,29 @@ to the next moves only the focus ring.
 | `src/layout/mod.rs` | animates the clean-up after a closed window and the reordering actions |
 | `src/layout/tests/overview/row.rs` (new) | tests (`cargo test -p niri overview::row`) |
 
+### The focus ring
+
+The keys of the shell's search field act on the active window, so the ring has to show it:
+
+- While anything of the overview is on the screen, a layer surface with the keyboard does not turn the
+  ring to `inactive-color`. Outside the overview it does, as upstream.
+- In the overview only the active window of the active workspace has the active colour. Upstream that is
+  the active window of every workspace, which is fine where the active workspace is always in the middle.
+- The ring gets at least 2 physical px wide on the screen (`RING_WIDTH`), whatever the zoom and the
+  scale, growing with the progress of opening. Where it would stick out of the window by more than
+  the `gaps` of the layout, it takes the room from its own `gap`. Tile sizes do not change.
+
+Known limit: only the ring gets wider, not the border, which is a part of the size of the window. Where
+the ring is off or drawn as the border (`canvas-style "border"`) a thin line is all there is.
+
+| File | Change |
+| --- | --- |
+| `src/layout/overview_ext.rs` | `Tile::set_ring_zoom`; `Monitor::update_ring_zoom`; `Layout`: `update_dragged_ring_zoom`, `is_overview_on_screen`, `is_active` |
+| `src/layout/focus_ring.rs` | `set_extra_width` |
+| `src/layout/{mod,monitor}.rs` | set the width before the render elements are updated; which workspace has the focus |
+| `src/niri.rs` | `refresh_layout`: the layout stays active under a layer surface; redraw when that ends |
+| `src/layout/tests/overview/ring.rs` (new), `src/tests/ashd_overview.rs` | tests (`cargo test -p niri ring_`) |
+
 ### Neighbours part around the drop place
 
 While a window is dragged in the open overview, the neighbours of the place where it would land move

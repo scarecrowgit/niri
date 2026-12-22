@@ -1796,6 +1796,11 @@ impl<W: LayoutElement> Tile<W> {
         &self.focus_ring
     }
 
+    /// ashd
+    pub(super) fn focus_ring_mut(&mut self) -> &mut FocusRing {
+        &mut self.focus_ring
+    }
+
     pub fn options(&self) -> &Rc<Options> {
         &self.options
     }

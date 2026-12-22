@@ -42,6 +42,9 @@ use crate::render_helpers::renderer::NiriRenderer;
 use crate::render_helpers::texture::TextureRenderElement;
 use crate::utils::round_logical_in_physical;
 
+/// The least width of the focus ring in the open overview, in physical pixels.
+const RING_WIDTH: f64 = 2.;
+
 /// The overview does not zoom out further than this, unless the config asks for it.
 pub const ZOOM_FLOOR: f64 = 0.3;
 
@@ -274,6 +277,22 @@ impl<W: LayoutElement> Tile<W> {
         }
     }
 
+    /// Makes the focus ring wide enough to be seen at the `zoom` that the tile is drawn at, in the
+    /// overview that is open by `share`. To be called before the render elements are updated.
+    ///
+    /// Not the border: its width is a part of the size of the tile.
+    pub(super) fn set_ring_zoom(&mut self, zoom: f64, share: f64) {
+        let width = self.focus_ring().config().width;
+        let wide_enough = f64::max(width, RING_WIDTH / (zoom * self.scale()));
+        let extra = share * (wide_enough - width);
+        // On a canvas there are no gaps between windows to stay in.
+        let gaps = match self.options.canvas_tile_zoom {
+            Some(_) => f64::INFINITY,
+            None => self.options.layout.gaps,
+        };
+        self.focus_ring_mut().set_extra_width(extra, gaps);
+    }
+
     /// The opacity that the highlight gives to the tile.
     pub fn dimming_alpha(&self) -> f32 {
         self.dimming.as_ref().map_or(1., Dimming::value) as f32
@@ -342,6 +361,18 @@ impl<W: LayoutElement> Monitor<W> {
 
         if changed {
             self.overview_needs_redraw = true;
+        }
+    }
+
+    /// Fits the focus rings of all windows to the overview zoom, see [`Tile::set_ring_zoom`].
+    pub(super) fn update_ring_zoom(&mut self) {
+        let share = self.overview_share();
+        let zoom = self.overview_zoom();
+        for ws in &mut self.workspaces {
+            let zoom = zoom * ws.canvas_zoom();
+            for tile in ws.tiles_mut() {
+                tile.set_ring_zoom(zoom, share);
+            }
         }
     }
 
@@ -631,6 +662,16 @@ impl<W: LayoutElement> Monitor<W> {
 }
 
 impl<W: LayoutElement> Layout<W> {
+    /// Whether anything of the overview is on the screen, also while it closes.
+    pub fn is_overview_on_screen(&self) -> bool {
+        self.overview_progress.is_some()
+    }
+
+    /// Whether the layout is drawn with the focus, as of the last [`Self::refresh`].
+    pub fn is_active(&self) -> bool {
+        self.is_active
+    }
+
     /// Fits the overview zoom of every monitor, see [`Monitor::refresh_overview_zoom`].
     ///
     /// Not under a dragged window: the places to drop it would move away from the pointer.
@@ -750,6 +791,20 @@ impl<W: LayoutElement> Layout<W> {
                 std::mem::take(&mut mon.overview_needs_redraw).then(|| mon.output().clone())
             })
             .collect()
+    }
+
+    /// Fits the focus ring of the interactively moved window to the zoom that it is drawn at, see
+    /// [`Tile::set_ring_zoom`].
+    pub(super) fn update_dragged_ring_zoom(&mut self) {
+        let Some(InteractiveMoveState::Moving(move_)) = &self.interactive_move else {
+            return;
+        };
+        let zoom = self.interactive_move_overview_zoom() * self.interactive_move_canvas_zoom(move_);
+        let mon = self.monitor_for_output(&move_.output);
+        let share = mon.map_or(0., Monitor::overview_share);
+        if let Some(InteractiveMoveState::Moving(move_)) = &mut self.interactive_move {
+            move_.tile.set_ring_zoom(zoom, share);
+        }
     }
 
     /// Overview zoom of the monitor that the interactively moved window is over; 1 if no window
