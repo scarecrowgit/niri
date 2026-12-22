@@ -624,6 +624,9 @@ pub enum Action {
         #[knuffel(argument)] FloatOrInt<1, { i32::MAX }>,
     ),
     CanvasRemoveRegion(#[knuffel(argument)] String),
+    // ashd: searching in the overview.
+    #[knuffel(skip)]
+    SetOverviewHighlight(Option<Vec<u64>>),
 }
 
 impl From<niri_ipc::Action> for Action {
@@ -1015,6 +1018,8 @@ impl From<niri_ipc::Action> for Action {
                 FloatOrInt(h),
             ),
             niri_ipc::Action::CanvasRemoveRegion { name } => Self::CanvasRemoveRegion(name),
+            // ashd: searching in the overview.
+            niri_ipc::Action::SetOverviewHighlight { ids } => Self::SetOverviewHighlight(ids),
         }
     }
 }

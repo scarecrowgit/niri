@@ -11,6 +11,7 @@ use smithay::utils::{Logical, Point, Rectangle, Scale, Size};
 use super::canvas::compensated_frame_width; // ashd
 use super::focus_ring::{FocusRing, FocusRingRenderElement};
 use super::opening_window::{OpenAnimation, OpeningWindowRenderElement};
+use super::overview_ext::Dimming; // ashd
 use super::shadow::Shadow;
 use super::title_bar::{TitleBar, TitleBarRenderElement};
 use super::{
@@ -111,6 +112,10 @@ pub struct Tile<W: LayoutElement> {
     /// The animation of the tile's opacity.
     pub(super) alpha_animation: Option<AlphaAnimation>,
 
+    /// ashd: how the highlight of the overview dims the tile, if it does. Multiplies with the
+    /// other opacities.
+    pub(super) dimming: Option<Dimming>,
+
     /// Offset during the initial interactive move rubberband.
     pub(super) interactive_move_offset: Point<f64, Logical>,
 
@@ -191,7 +196,7 @@ pub(super) struct AlphaAnimation {
     /// semitransparent, then hold it at semitransparent for a while, until the operation
     /// completes.
     pub(super) hold_after_done: bool,
-    offscreen: OffscreenBuffer,
+    pub(super) offscreen: OffscreenBuffer, // ashd: pub(super)
 }
 
 impl<W: LayoutElement> Tile<W> {
@@ -239,6 +244,7 @@ impl<W: LayoutElement> Tile<W> {
             move_x_animation: None,
             move_y_animation: None,
             alpha_animation: None,
+            dimming: None, // ashd
             interactive_move_offset: Point::from((0., 0.)),
             unmap_snapshot: None,
             rounded_corner_damage: Default::default(),
@@ -515,6 +521,8 @@ impl<W: LayoutElement> Tile<W> {
             }
         }
 
+        self.advance_dimming(); // ashd
+
         // ashd
         if self.zoom_transition.as_ref().is_some_and(|a| a.is_done()) {
             self.zoom_transition = None;
@@ -544,6 +552,8 @@ impl<W: LayoutElement> Tile<W> {
             // ashd: a spinning ring/border gradient (ring_spin).
             || self.focus_ring.is_spinning()
             || self.border.is_spinning()
+            // ashd: not a transition, nothing under the pointer moves.
+            || self.dimming.as_ref().is_some_and(Dimming::is_animating)
     }
 
     pub fn are_transitions_ongoing(&self) -> bool {
@@ -1580,6 +1590,7 @@ impl<W: LayoutElement> Tile<W> {
             .alpha_animation
             .as_ref()
             .map_or(1., |alpha| alpha.anim.clamped_value()) as f32;
+        let tile_alpha = tile_alpha * self.dimming_alpha(); // ashd
 
         let mut pushed = false;
         self.window().set_offscreen_data(None);
@@ -1611,7 +1622,8 @@ impl<W: LayoutElement> Tile<W> {
                     warn!("error rendering window opening animation: {err:?}");
                 }
             }
-        } else if let Some(alpha) = &self.alpha_animation {
+        } else if let Some(offscreen) = self.alpha_offscreen() {
+            // ashd: alpha_offscreen()
             let mut ctx = ctx.as_gles();
             let mut elements = Vec::new();
             self.render_inner(
@@ -1621,7 +1633,7 @@ impl<W: LayoutElement> Tile<W> {
                 focus_ring,
                 &mut |elem| elements.push(elem),
             );
-            match alpha.offscreen.render(ctx.renderer, scale, &elements) {
+            match offscreen.render(ctx.renderer, scale, &elements) {
                 Ok((elem, _sync, data)) => {
                     let offset = elem.offset();
                     let elem = elem.with_alpha(tile_alpha).with_offset(location + offset);

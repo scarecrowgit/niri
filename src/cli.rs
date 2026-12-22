@@ -210,4 +210,18 @@ mod tests {
         };
         assert!(!notify);
     }
+
+    #[test]
+    fn set_overview_highlight_ids() {
+        let ids = |args: &[&str]| {
+            let args = [&["set-overview-highlight"], args].concat();
+            let Action::SetOverviewHighlight { ids } = action(&args) else {
+                panic!()
+            };
+            ids
+        };
+        assert_eq!(ids(&[]), None);
+        assert_eq!(ids(&["--ids"]), Some(vec![]));
+        assert_eq!(ids(&["--ids", "1", "2"]), Some(vec![1, 2]));
+    }
 }

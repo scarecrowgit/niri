@@ -292,6 +292,19 @@ impl State {
         self.niri.queue_redraw_all();
         true
     }
+
+    /// Dims the windows without one of these ids in the overview, see
+    /// [`Layout::set_overview_highlight`](crate::layout::Layout::set_overview_highlight). Ids
+    /// without a window are ignored.
+    pub fn set_overview_highlight(&mut self, ids: Option<Vec<u64>>) {
+        let layout = &mut self.niri.layout;
+        let ids = ids.map(|ids| {
+            let windows = layout.windows().map(|(_, mapped)| mapped);
+            let windows = windows.filter(|mapped| ids.contains(&mapped.id().get()));
+            windows.map(|mapped| mapped.window.clone()).collect()
+        });
+        layout.set_overview_highlight(ids);
+    }
 }
 
 impl Niri {

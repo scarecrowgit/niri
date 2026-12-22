@@ -1,11 +1,12 @@
 //! ashd: the overview zoom that fits the workspaces and strips of its monitor, and the neighbours
-//! that part around the place where a dragged window would be dropped.
+//! that part around the place where a dragged window would be dropped, the workspace labels and the
+//! highlight.
 
 use approx::assert_abs_diff_eq;
 use niri_config::animations::{Curve, EasingParams, Kind};
 
 use super::monitor::{InsertPosition, InsertWorkspace};
-use super::overview_ext::{COLUMN_PART, WS_PART};
+use super::overview_ext::{COLUMN_PART, DIMMED_ALPHA, WS_PART};
 use super::*;
 
 /// The zoom at which two and three workspaces fill the height (each with its gap, 0.1 of it).
@@ -1321,4 +1322,312 @@ fn overview_labels_need_the_option_and_the_overview() {
     layout.update_options(options_with_labels());
     assert_eq!(redraws(&mut layout), ["output1"]);
     assert_eq!(labels(&layout, 1)[0], "01  ·  1");
+}
+
+/// Sends a highlight of these windows.
+#[track_caller]
+fn highlight(layout: &mut Layout<TestWindow>, ids: &[usize]) {
+    layout.set_overview_highlight(Some(ids.iter().copied().collect()));
+    layout.verify_invariants();
+}
+
+#[track_caller]
+fn clear_highlight(layout: &mut Layout<TestWindow>) {
+    layout.set_overview_highlight(None);
+    layout.verify_invariants();
+}
+
+fn tile(layout: &Layout<TestWindow>, id: usize) -> &Tile<TestWindow> {
+    let dragged = layout.interactive_move.as_ref().and_then(|m| m.moving());
+    let tiles = layout.workspaces().flat_map(|(_, _, ws)| ws.tiles());
+    dragged
+        .map(|move_| &move_.tile)
+        .into_iter()
+        .chain(tiles)
+        .find(|tile| *tile.window().id() == id)
+        .unwrap()
+}
+
+/// How visible the highlight leaves the windows 1, 2, ...
+#[track_caller]
+fn assert_dimming(layout: &Layout<TestWindow>, alphas: &[f32]) {
+    for (idx, alpha) in alphas.iter().enumerate() {
+        assert_abs_diff_eq!(
+            tile(layout, idx + 1).dimming_alpha(),
+            *alpha,
+            epsilon = 1e-6
+        );
+    }
+}
+
+/// Half way between dimmed and not.
+const HALF_DIMMED: f32 = (1. + DIMMED_ALPHA) / 2.;
+
+#[test]
+fn highlight_dims_the_others() {
+    let mut layout = strip_of_three(options());
+    check_ops_on_layout(
+        &mut layout,
+        [Op::SetWindowFloating {
+            id: Some(5),
+            floating: true,
+        }],
+    );
+    finish_animations(&mut layout);
+    assert_dimming(&layout, &[1.; 5]);
+
+    highlight(&mut layout, &[1]);
+    assert_dimming(&layout, &[1.; 5]);
+    advance(&mut layout, 500);
+    let half = HALF_DIMMED;
+    assert_dimming(&layout, &[1., half, half, half, half]);
+    // Nothing else moves, so it is this that keeps the frames coming. It moves no window, so the
+    // pointer goes on finding what is under it.
+    assert!(layout.are_animations_ongoing(None));
+    assert!(!monitor(&layout, 1).are_transitions_ongoing());
+    advance(&mut layout, 500);
+    assert_dimming(&layout, &[1., 0.25, 0.25, 0.25, 0.25]);
+    assert!(!layout.are_animations_ongoing(None));
+    advance(&mut layout, 5000);
+    assert_dimming(&layout, &[1., 0.25, 0.25, 0.25, 0.25]);
+
+    // No matches, then no search.
+    highlight(&mut layout, &[]);
+    finish_animations(&mut layout);
+    assert_dimming(&layout, &[0.25; 5]);
+    clear_highlight(&mut layout);
+    finish_animations(&mut layout);
+    assert_dimming(&layout, &[1.; 5]);
+    assert!(!layout.are_animations_ongoing(None));
+    // They are drawn as if there had been no highlight.
+    assert!((1..=5).all(|id| tile(&layout, id).dimming.is_none()));
+}
+
+#[test]
+fn highlight_dims_on_a_canvas_and_at_once_without_animations() {
+    let mut options = options();
+    options.animations.overview_open_close.0.off = true;
+    let ops = [
+        Op::AddOutput(1),
+        Op::SetWorkspaceMode(WorkspaceMode::Canvas),
+        window(1),
+        window(2),
+        Op::CompleteAnimations,
+        Op::ToggleOverview,
+        Op::AdvanceAnimations { msec_delta: 0 },
+    ];
+    let mut layout = check_ops_with_options(options, ops);
+    assert!(layout.active_workspace().unwrap().is_canvas());
+    highlight(&mut layout, &[2]);
+    advance(&mut layout, 0);
+    assert_dimming(&layout, &[0.25, 1.]);
+    clear_highlight(&mut layout);
+    advance(&mut layout, 0);
+    assert_dimming(&layout, &[1., 1.]);
+}
+
+#[test]
+fn highlight_changes_without_a_jump() {
+    let mut layout = strip_of_three(options());
+    highlight(&mut layout, &[1, 2]);
+    advance(&mut layout, 500);
+    assert_dimming(&layout, &[1., 1., HALF_DIMMED]);
+
+    // 1 stays, 2 goes, 3 comes back from where it is.
+    highlight(&mut layout, &[1, 3]);
+    assert_dimming(&layout, &[1., 1., HALF_DIMMED]);
+    assert!(tile(&layout, 1).dimming.is_none());
+    advance(&mut layout, 500);
+    assert_dimming(&layout, &[1., HALF_DIMMED, (1. + HALF_DIMMED) / 2.]);
+
+    // The same matches again, as for the next letter: the animations go on, they do not restart.
+    highlight(&mut layout, &[3, 1]);
+    advance(&mut layout, 500);
+    assert_dimming(&layout, &[1., 0.25, 1.]);
+    assert!(!layout.are_animations_ongoing(None));
+}
+
+#[test]
+fn closing_the_overview_clears_the_highlight() {
+    let time = Duration::from_millis;
+    let closings = [
+        vec![Op::ToggleOverview],
+        // Closed by a swipe.
+        vec![
+            Op::OverviewGestureBegin,
+            Op::OverviewGestureUpdate {
+                delta: -200.,
+                timestamp: time(0),
+            },
+            Op::OverviewGestureEnd,
+        ],
+    ];
+    for closing in closings {
+        let mut layout = strip_of_three(options());
+        highlight(&mut layout, &[1]);
+        finish_animations(&mut layout);
+
+        check_ops_on_layout(&mut layout, closing);
+        assert!(!layout.is_overview_open());
+        assert_dimming(&layout, &[1., 0.25, 0.25]);
+        advance(&mut layout, 500);
+        assert_dimming(&layout, &[1., HALF_DIMMED, HALF_DIMMED]);
+
+        // Opened again before it has closed.
+        check_ops_on_layout(&mut layout, [Op::ToggleOverview]);
+        advance(&mut layout, 500);
+        assert_dimming(&layout, &[1.; 5]);
+        finish_animations(&mut layout);
+        assert_dimming(&layout, &[1.; 5]);
+    }
+}
+
+#[test]
+fn highlight_during_a_swipe_ends_when_it_is_taken_back() {
+    let update = |delta, msec| Op::OverviewGestureUpdate {
+        delta,
+        timestamp: Duration::from_millis(msec),
+    };
+    let ops = [Op::AddOutput(1), window(1), window(2)];
+    let mut layout = check_ops_with_options(options(), ops);
+    finish_animations(&mut layout);
+    check_ops_on_layout(&mut layout, [Op::OverviewGestureBegin, update(200., 0)]);
+    highlight(&mut layout, &[1]);
+    finish_animations(&mut layout);
+    assert_dimming(&layout, &[1., 0.25]);
+
+    check_ops_on_layout(&mut layout, [update(-190., 500), Op::OverviewGestureEnd]);
+    assert!(!layout.is_overview_open());
+    finish_animations(&mut layout);
+    assert_dimming(&layout, &[1., 1.]);
+    assert!(!layout.are_animations_ongoing(None));
+
+    // A swipe that opens it keeps the highlight.
+    check_ops_on_layout(&mut layout, [Op::OverviewGestureBegin, update(200., 1000)]);
+    highlight(&mut layout, &[1]);
+    check_ops_on_layout(&mut layout, [Op::OverviewGestureEnd]);
+    assert!(layout.is_overview_open());
+    finish_animations(&mut layout);
+    assert_dimming(&layout, &[1., 0.25]);
+}
+
+#[test]
+fn highlight_outside_the_overview_does_nothing() {
+    let ops = [Op::AddOutput(1), window(1), window(2)];
+    let mut layout = check_ops_with_options(options(), ops);
+    finish_animations(&mut layout);
+    highlight(&mut layout, &[1]);
+    assert!(!layout.are_animations_ongoing(None));
+    finish_animations(&mut layout);
+    assert_dimming(&layout, &[1., 1.]);
+
+    // It is not remembered for when the overview opens.
+    check_ops_on_layout(&mut layout, [Op::ToggleOverview]);
+    finish_animations(&mut layout);
+    assert_dimming(&layout, &[1., 1.]);
+
+    // Nor does it do anything while the overview closes.
+    check_ops_on_layout(&mut layout, [Op::ToggleOverview]);
+    advance(&mut layout, 500);
+    highlight(&mut layout, &[1]);
+    advance(&mut layout, 100);
+    assert_dimming(&layout, &[1., 1.]);
+    check_ops_on_layout(&mut layout, [Op::ToggleOverview]);
+    finish_animations(&mut layout);
+    assert_dimming(&layout, &[1., 1.]);
+}
+
+#[test]
+fn highlight_survives_a_closed_window() {
+    let mut layout = strip_of_three(options());
+    highlight(&mut layout, &[1, 3, 99]);
+    advance(&mut layout, 500);
+    check_ops_on_layout(&mut layout, [Op::CloseWindow(3), Op::CloseWindow(2)]);
+    highlight(&mut layout, &[1, 3, 99]);
+    finish_animations(&mut layout);
+    assert_dimming(&layout, &[1.]);
+    assert_abs_diff_eq!(tile(&layout, 4).dimming_alpha(), DIMMED_ALPHA);
+
+    // Also the last one, in the middle of a drag, and with the outputs gone.
+    let there = window_center(&layout, 1, 4);
+    drag(&mut layout, 1, there);
+    check_ops_on_layout(&mut layout, [Op::CloseWindow(1), Op::RemoveOutput(1)]);
+    highlight(&mut layout, &[4]);
+    finish_animations(&mut layout);
+    assert_abs_diff_eq!(tile(&layout, 4).dimming_alpha(), 1.);
+    assert_abs_diff_eq!(tile(&layout, 5).dimming_alpha(), DIMMED_ALPHA);
+    check_ops_on_layout(&mut layout, [Op::ToggleOverview]);
+    finish_animations(&mut layout);
+    assert_abs_diff_eq!(tile(&layout, 5).dimming_alpha(), 1.);
+}
+
+#[test]
+fn highlight_applies_to_a_window_that_opens() {
+    let mut layout = strip_of_three(options());
+    highlight(&mut layout, &[1, 7]);
+    finish_animations(&mut layout);
+    layout.take_overview_redraws();
+
+    check_ops_on_layout(&mut layout, [window(6), window(7)]);
+    assert_eq!(redraws(&mut layout), ["output1"]);
+    finish_animations(&mut layout);
+    assert_dimming(&layout, &[1., 0.25, 0.25, 0.25, 0.25, 0.25, 1.]);
+
+    clear_highlight(&mut layout);
+    check_ops_on_layout(&mut layout, [window(8)]);
+    finish_animations(&mut layout);
+    assert_dimming(&layout, &[1.; 8]);
+}
+
+#[test]
+fn highlight_does_not_dim_a_dragged_window() {
+    let mut layout = strip_of_three(options());
+    highlight(&mut layout, &[1]);
+    finish_animations(&mut layout);
+
+    // Its own transparency during a drag has nothing to do with it.
+    let own_alpha = |layout: &Layout<TestWindow>| {
+        let alpha = tile(layout, 2).alpha_animation.as_ref();
+        alpha.map(|alpha| alpha.anim.to())
+    };
+    let there = window_center(&layout, 1, 4);
+    drag(&mut layout, 2, there);
+    advance(&mut layout, 0);
+    assert_dimming(&layout, &[1., 0.25, 0.25]);
+    advance(&mut layout, 500);
+    assert_dimming(&layout, &[1., HALF_DIMMED, 0.25]);
+    advance(&mut layout, 500);
+    assert_dimming(&layout, &[1., 1., 0.25]);
+    assert_eq!(own_alpha(&layout), Some(INTERACTIVE_MOVE_ALPHA));
+
+    highlight(&mut layout, &[]);
+    advance(&mut layout, 1000);
+    assert_dimming(&layout, &[0.25, 1., 0.25]);
+    assert_eq!(own_alpha(&layout), Some(INTERACTIVE_MOVE_ALPHA));
+
+    check_ops_on_layout(&mut layout, [Op::InteractiveMoveEnd { window: 2 }]);
+    assert_eq!(own_alpha(&layout), Some(1.));
+    advance(&mut layout, 0);
+    advance(&mut layout, 1000);
+    assert_dimming(&layout, &[0.25; 3]);
+    assert_eq!(own_alpha(&layout), None);
+}
+
+#[test]
+fn highlight_redraws_the_outputs_where_something_changes() {
+    let mut ops = output_with_windows(1, [1, 2]);
+    ops.extend(output_with_windows(2, [3]));
+    ops.extend([Op::ToggleOverview, Op::CompleteAnimations]);
+    let mut layout = check_ops_with_options(options(), ops);
+    layout.take_overview_redraws();
+    assert!(redraws(&mut layout).is_empty());
+
+    highlight(&mut layout, &[1, 3]);
+    assert_eq!(redraws(&mut layout), ["output1"]);
+    highlight(&mut layout, &[1]);
+    assert_eq!(redraws(&mut layout), ["output2"]);
+    highlight(&mut layout, &[1]);
+    assert!(redraws(&mut layout).is_empty());
+    check_ops_on_layout(&mut layout, [Op::ToggleOverview]);
+    assert_eq!(redraws(&mut layout), ["output1", "output2"]);
 }

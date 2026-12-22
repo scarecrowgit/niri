@@ -10,13 +10,16 @@ use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::desktop::Window;
 use smithay::output::Output;
 use smithay::utils::{Physical, Point, Rectangle, Scale, Size, Transform};
+use wayland_client::protocol::wl_pointer;
 use wayland_client::protocol::wl_surface::WlSurface;
 
 use super::client::ClientId;
 use super::*;
+use crate::layout::tile::TileRenderElement;
 use crate::layout::Layout;
 use crate::niri::{Niri, RedrawState, State};
 use crate::protocols::ext_workspace::ExtWorkspaceHandler as _;
+use crate::render_helpers::xray::XrayPos;
 use crate::render_helpers::{render_to_vec, RenderCtx, RenderTarget};
 use crate::window::Mapped;
 
@@ -44,6 +47,21 @@ fn overview_zoom_redraws_the_other_outputs_on_hotplug() {
     assert!(is_redraw_queued(f.niri(), &first));
 }
 
+/// Opens a window of this size.
+fn map_window(f: &mut Fixture, id: ClientId, (width, height): (u16, u16)) -> WlSurface {
+    let window = f.client(id).create_window();
+    let surface = window.surface.clone();
+    window.commit();
+    f.roundtrip(id);
+
+    let window = f.client(id).window(&surface);
+    window.attach_new_buffer();
+    window.set_size(width, height);
+    window.ack_last_and_commit();
+    f.double_roundtrip(id);
+    surface
+}
+
 /// Two outputs with the overview open. The first one has a strip of three windows as wide as the
 /// output, the second one is empty. Returns the window in the last column.
 fn set_up_wide_strip(config: &str) -> (Fixture, ClientId, WlSurface) {
@@ -55,17 +73,7 @@ fn set_up_wide_strip(config: &str) -> (Fixture, ClientId, WlSurface) {
     let id = f.add_client();
     let mut last = None;
     for _ in 0..3 {
-        let window = f.client(id).create_window();
-        let surface = window.surface.clone();
-        window.commit();
-        f.roundtrip(id);
-
-        let window = f.client(id).window(&surface);
-        window.attach_new_buffer();
-        window.set_size(1920, 500);
-        window.ack_last_and_commit();
-        f.double_roundtrip(id);
-        last = Some(surface);
+        last = Some(map_window(&mut f, id, (1920, 500)));
     }
 
     f.niri().layout.open_overview();
@@ -471,15 +479,7 @@ fn egl_overview_labels_have_the_colors_from_the_config() {
 fn egl_overview_label_is_hidden_at_the_gap_under_a_dragged_window() {
     let mut f = set_up_labels(LABELS, &["one", "two"], (1920, 1080));
     let id = f.add_client();
-    let window = f.client(id).create_window();
-    let surface = window.surface.clone();
-    window.commit();
-    f.roundtrip(id);
-    let window = f.client(id).window(&surface);
-    window.attach_new_buffer();
-    window.set_size(400, 400);
-    window.ack_last_and_commit();
-    f.double_roundtrip(id);
+    map_window(&mut f, id, (400, 400));
     f.niri().layout.open_overview();
     f.niri_complete_animations();
     assert_eq!(labels(&mut f).len(), 3);
@@ -576,4 +576,168 @@ fn overview_label_redraws_when_a_workspace_gets_a_name() {
     f.niri_state().do_action(name, false, InputTime::now());
     f.double_roundtrip(id);
     assert!(frames(&mut f, &output) > frames_before);
+}
+
+/// Runs the action that the shell sends over IPC.
+fn set_highlight(f: &mut Fixture, ids: Option<Vec<u64>>) {
+    let action = niri_ipc::Action::SetOverviewHighlight { ids };
+    f.niri_state()
+        .do_action(Action::from(action), false, InputTime::now());
+}
+
+/// Ids of the windows, and how visible the highlight leaves them, from the first output on.
+fn dimming(f: &mut Fixture) -> Vec<(u64, f32)> {
+    let workspaces = f.niri().layout.workspaces();
+    let tiles = workspaces.flat_map(|(_, _, ws)| ws.tiles());
+    tiles
+        .map(|tile| (tile.window().id().get(), tile.dimming_alpha()))
+        .collect()
+}
+
+/// Two outputs with a window each and the overview open. Returns the ids of the windows.
+fn set_up_two_windows(config: &str) -> (Fixture, ClientId, [u64; 2]) {
+    let mut f = Fixture::with_config(Config::parse_mem(config).unwrap());
+    f.add_output(1, (1920, 1080));
+    f.add_output(2, (1920, 1080));
+    let id = f.add_client();
+    for n in [1, 2] {
+        f.niri_focus_output(n);
+        map_window(&mut f, id, (400, 400));
+    }
+    f.niri().layout.open_overview();
+    f.niri_complete_animations();
+    f.double_roundtrip(id);
+    let ids: Vec<u64> = dimming(&mut f).iter().map(|(id, _)| *id).collect();
+    (f, id, ids.try_into().unwrap())
+}
+
+#[test]
+fn highlight_action_dims_and_redraws_every_output() {
+    for config in ["", "animations { off; }"] {
+        let (mut f, id, [first, second]) = set_up_two_windows(config);
+        let outputs = [f.niri_output(1), f.niri_output(2)];
+        let mut set_and_check = |ids: Option<Vec<u64>>, alphas: [f32; 2], redrawn: [bool; 2]| {
+            let before = outputs.each_ref().map(|output| frames(&mut f, output));
+            set_highlight(&mut f, ids);
+            f.double_roundtrip(id);
+            for ((output, before), redrawn) in outputs.iter().zip(before).zip(redrawn) {
+                let was_redrawn = frames(&mut f, output) > before;
+                assert_eq!(was_redrawn, redrawn, "config {config:?}");
+            }
+            f.niri_complete_animations();
+            f.double_roundtrip(id);
+            let expected = [(first, alphas[0]), (second, alphas[1])];
+            assert_eq!(dimming(&mut f), expected, "config {config:?}");
+        };
+
+        set_and_check(Some(vec![]), [0.25, 0.25], [true, true]);
+        // There is no window with the id 9999.
+        set_and_check(Some(vec![second, 9999]), [0.25, 1.], [false, true]);
+        set_and_check(None, [1., 1.], [true, false]);
+    }
+}
+
+#[test]
+fn highlight_ends_when_a_click_on_a_window_closes_the_overview() {
+    let (mut f, id, [first, _]) = set_up_two_windows("");
+    set_highlight(&mut f, Some(vec![first]));
+    f.niri_complete_animations();
+    f.double_roundtrip(id);
+    assert_eq!(dimming(&mut f)[1].1, 0.25);
+
+    // The dimmed window takes the click as before.
+    let output = f.niri_output(2);
+    let on_window = (0..192)
+        .flat_map(|x| (0..108).map(move |y| (1920 + x * 10 + 5, y * 10 + 5)))
+        .find(|(x, y)| {
+            let pos = (f64::from(*x), f64::from(*y)).into();
+            f.niri().window_under(pos).is_some()
+        })
+        .expect("the window shows in the overview");
+    let pointer = f.client(id).state.virtual_pointer();
+    pointer.motion_absolute(0, on_window.0, on_window.1, 3840, 1080);
+    pointer.frame();
+    for state in [
+        wl_pointer::ButtonState::Pressed,
+        wl_pointer::ButtonState::Released,
+    ] {
+        pointer.button(0, 0x110, state);
+        pointer.frame();
+    }
+    f.double_roundtrip(id);
+    assert!(!f.niri().layout.is_overview_open());
+    assert_eq!(f.niri().layout.active_output(), Some(&output));
+    f.niri_complete_animations();
+    assert!(dimming(&mut f).iter().all(|(_, alpha)| *alpha == 1.));
+}
+
+/// Pixels of the only window with everything around it, and whether it was drawn as one picture.
+fn draw_tile(f: &mut Fixture) -> (Vec<u8>, bool) {
+    f.niri().update_render_elements(None);
+    let State { backend, niri, .. } = f.niri_state();
+    let ws = niri.layout.active_workspace().unwrap();
+    let tile = ws.tiles().next().unwrap();
+    let render = |renderer: &mut GlesRenderer| {
+        let mut elems = Vec::new();
+        let ctx = RenderCtx {
+            renderer,
+            target: RenderTarget::Output,
+            xray: None,
+        };
+        let loc = Point::from((50., 50.));
+        tile.render(ctx, loc, XrayPos::default(), true, &mut |elem| {
+            elems.push(elem)
+        });
+        let is_picture = matches!(elems[..], [TileRenderElement::Offscreen(_)]);
+        let pixels = render_to_vec(
+            renderer,
+            Size::from((500, 500)),
+            Scale::from(1.),
+            Transform::Normal,
+            Fourcc::Abgr8888,
+            elems.iter().rev(),
+        );
+        (pixels.unwrap(), is_picture)
+    };
+    backend.headless().with_primary_renderer(render).unwrap()
+}
+
+#[test]
+fn egl_highlight_dims_everything_of_a_tile() {
+    let config = r##"
+        layout {
+            focus-ring { width 4; active-color "#ffffff"; }
+            border { on; width 8; active-color "#ff0000"; }
+            shadow { on; color "#00ff00"; }
+            title-bar { on; }
+        }
+        window-rule { opacity 0.8; }
+    "##;
+    let mut f = Fixture::with_config(Config::parse_mem(config).unwrap());
+    f.niri_state().backend.headless().add_renderer().unwrap();
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    map_window(&mut f, id, (300, 300));
+    f.niri().layout.open_overview();
+    f.niri_complete_animations();
+    let (full, is_picture) = draw_tile(&mut f);
+    assert!(!is_picture);
+
+    set_highlight(&mut f, Some(vec![]));
+    f.niri_complete_animations();
+    let (dimmed, is_picture) = draw_tile(&mut f);
+    assert!(is_picture);
+    assert!(full.iter().any(|x| *x > 200));
+    for (full, dimmed) in std::iter::zip(&full, &dimmed) {
+        // The opacity of the window rule stays, under the dimming.
+        let expected = f32::from(*full) * 0.25;
+        let diff = (f32::from(*dimmed) - expected).abs();
+        assert!(diff <= 1.5, "{full} became {dimmed}");
+    }
+
+    set_highlight(&mut f, None);
+    f.niri_complete_animations();
+    let (after, is_picture) = draw_tile(&mut f);
+    assert!(!is_picture);
+    assert_eq!(after, full);
 }

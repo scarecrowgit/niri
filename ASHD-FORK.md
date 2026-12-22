@@ -2241,3 +2241,46 @@ example, does not redraw anything by itself.
 | `src/layout/workspace.rs`, `src/layout/monitor.rs`, `src/layout/mod.rs` | `overview_label` field; a render element for the labels; the texts are updated in `advance_animations` |
 | `src/niri.rs` | draws the labels between the workspaces and their shadows |
 | `src/layout/tests/overview.rs`, `src/tests/ashd_overview.rs` | tests (`cargo test -p niri label`) |
+
+### Highlight while searching
+
+The shell's search field dims the windows that do not match, with an action over IPC:
+
+```json
+{"Action":{"SetOverviewHighlight":{"ids":[1,2]}}}
+```
+
+| `ids` | `niri msg action set-overview-highlight` | |
+| --- | --- | --- |
+| `[1,2]` | `--ids 1 2` | all windows but these two are dimmed |
+| `[]` | `--ids` | nothing matches: all windows are dimmed |
+| `null` | (no flag) | no search: nothing is dimmed |
+
+There is no bind for it. Ids without a window are ignored.
+
+- A dimmed window has a quarter of its opacity (`DIMMED_ALPHA`), with its border, focus ring, title
+  bar and shadow, in a strip, floating and on a canvas. This multiplies with the opacities it has
+  already: a window rule, the opening animation, an interactive move.
+- Only the picture changes. Clicks, focus, the pointer, casts of a single window and the window data
+  over IPC are the same, and the action does not interrupt touches, unlike the other ones.
+- It animates like `overview-open-close`, from where each window is now. A window that stays as it
+  was starts no animation.
+- The highlight lasts until the next one, or until the overview starts to close, whatever closes it,
+  so nothing stays dimmed if the shell dies. It fades while the overview closes, and does not come
+  back if the overview opens again before it has closed.
+- A window that opens in the meantime is dimmed unless its id is in the list. A dragged window is
+  never dimmed; it is again when it is dropped.
+- While the overview is closed or closing the action does nothing and is not remembered. While a
+  swipe opens it or could still close it, the action works.
+
+A dimmed tile is drawn through an offscreen texture, as one with the opacity of an interactive move
+is. A tile that is not dimmed (any more) is drawn as before.
+
+| File | Change |
+| --- | --- |
+| `niri-ipc/src/lib.rs`, `niri-config/src/binds.rs` | the action, at the end of the enum; tests of the JSON |
+| `src/input/mod.rs`, `src/input/canvas_actions.rs` | runs the action, without cancelling touches; ids to windows |
+| `src/layout/overview_ext.rs` | `DIMMED_ALPHA`, `Dimming`; `Tile`: `dim_to`, `dimming_alpha`, `alpha_offscreen`; `Layout`: `set_overview_highlight`, `update_dimming` |
+| `src/layout/tile.rs` | `dimming` field, which counts in `are_animations_ongoing` but not in the transitions (these hold back the pointer focus); its opacity in `render` |
+| `src/layout/mod.rs` | `overview_highlight` field; ends in `set_monitors_overview_state`; followed in `advance_animations`; `LayoutElement::Id` is `Eq + Hash` |
+| `src/layout/tests/overview.rs`, `src/tests/ashd_overview.rs`, `src/tests/ashd_gestures.rs`, `src/cli.rs` | tests (`cargo test -p niri highlight`) |

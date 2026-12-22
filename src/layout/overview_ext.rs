@@ -10,6 +10,11 @@
 //!
 //! In the gap above every workspace there may be a label with its number, name and window count
 //! (`overview { workspace-label {} }`, [`Monitor::render_workspace_labels`]).
+//!
+//! While the user searches in the shell, the windows that do not match are dimmed
+//! ([`Layout::set_overview_highlight`], [`Dimming`]).
+
+use std::collections::HashSet;
 
 use smithay::backend::renderer::element::utils::{
     Relocate, RelocateRenderElement, RescaleRenderElement,
@@ -23,10 +28,12 @@ use super::monitor::{
     InsertPosition, InsertWorkspace, Monitor, MonitorInnerRenderElement, MonitorRenderElement,
 };
 use super::scratch::visual_ws_idx;
+use super::tile::Tile;
 use super::title_bar::{LabelStyle, LabelTextures, LABEL_GAP};
-use super::workspace::WorkspaceId;
-use super::{Layout, LayoutElement, MonitorSet};
+use super::workspace::{Workspace, WorkspaceId};
+use super::{InteractiveMoveState, Layout, LayoutElement, MonitorSet};
 use crate::animation::{Animation, Clock, Curve};
+use crate::render_helpers::offscreen::OffscreenBuffer;
 use crate::render_helpers::primary_gpu_texture::PrimaryGpuTextureRenderElement;
 use crate::render_helpers::renderer::NiriRenderer;
 use crate::render_helpers::texture::TextureRenderElement;
@@ -48,6 +55,9 @@ pub const COLUMN_PART: f64 = 150.;
 
 /// Text size of the workspace labels on the screen, in logical pixels.
 const LABEL_SIZE: f64 = 13.;
+
+/// Opacity of the windows that are not in the highlight.
+pub const DIMMED_ALPHA: f32 = 0.25;
 
 /// Zoom of the open overview at which `workspaces` rows and the `widest` strip (in screen widths)
 /// fit on the screen, between [`ZOOM_FLOOR`] and `max`.
@@ -195,6 +205,71 @@ impl Partings {
     fn value_at(&self, index: usize) -> f64 {
         let at_index = self.0.iter().filter(|parting| parting.index == index);
         at_index.map(Parting::value).sum()
+    }
+}
+
+/// The opacity that the highlight gives to a tile.
+#[derive(Debug)]
+pub struct Dimming {
+    /// The opacity once the animation is done.
+    alpha: f64,
+    anim: Option<Animation>,
+    offscreen: OffscreenBuffer,
+}
+
+impl Dimming {
+    fn value(&self) -> f64 {
+        self.anim
+            .as_ref()
+            .map_or(self.alpha, Animation::clamped_value)
+    }
+
+    pub fn is_animating(&self) -> bool {
+        self.anim.as_ref().is_some_and(|anim| !anim.is_done())
+    }
+}
+
+impl<W: LayoutElement> Tile<W> {
+    /// Changes the opacity that the highlight gives to the tile, starting from the current one.
+    /// Returns whether that is a change.
+    fn dim_to(&mut self, alpha: f64, config: niri_config::Animation) -> bool {
+        if self.dimming.as_ref().map_or(1., |dimming| dimming.alpha) == alpha {
+            return false;
+        }
+
+        let dimming = self.dimming.get_or_insert_with(|| Dimming {
+            alpha: 1.,
+            anim: None,
+            offscreen: OffscreenBuffer::default(),
+        });
+        let from = dimming.value();
+        dimming.anim = Some(Animation::new(self.clock.clone(), from, alpha, 0., config));
+        dimming.alpha = alpha;
+        true
+    }
+
+    /// Drops the animation once it is done, and the dimming once nothing is left of it.
+    pub(super) fn advance_dimming(&mut self) {
+        let Some(dimming) = &mut self.dimming else {
+            return;
+        };
+        if !dimming.is_animating() {
+            dimming.anim = None;
+            if dimming.alpha == 1. {
+                self.dimming = None;
+            }
+        }
+    }
+
+    /// The opacity that the highlight gives to the tile.
+    pub fn dimming_alpha(&self) -> f32 {
+        self.dimming.as_ref().map_or(1., Dimming::value) as f32
+    }
+
+    /// The buffer to draw the tile through if it has an opacity as a whole.
+    pub(super) fn alpha_offscreen(&self) -> Option<&OffscreenBuffer> {
+        let alpha = self.alpha_animation.as_ref().map(|alpha| &alpha.offscreen);
+        alpha.or(self.dimming.as_ref().map(|dimming| &dimming.offscreen))
     }
 }
 
@@ -529,9 +604,64 @@ impl<W: LayoutElement> Layout<W> {
         }
     }
 
+    /// Dims all windows in the open overview except these; `None` ends that. Does nothing unless
+    /// the overview is open.
+    ///
+    /// It lasts until the overview starts to close, also for windows that open later.
+    pub fn set_overview_highlight(&mut self, ids: Option<HashSet<W::Id>>) {
+        if !self.overview_open {
+            return;
+        }
+
+        self.overview_highlight = ids;
+        self.update_dimming();
+    }
+
+    /// Ends the highlight, if there is one.
+    pub(super) fn clear_overview_highlight(&mut self) {
+        if self.overview_highlight.take().is_some() {
+            self.update_dimming();
+        }
+    }
+
+    /// Starts to dim the windows that are not in the highlight, and to bring back the other ones.
+    pub(super) fn update_dimming(&mut self) {
+        let config = self.options.animations.overview_open_close.0;
+
+        // The dragged window is never dimmed. Whatever moves it redraws its output.
+        if let Some(InteractiveMoveState::Moving(move_)) = &mut self.interactive_move {
+            move_.tile.dim_to(1., config);
+        }
+
+        let highlight = self.overview_highlight.as_ref();
+        let update = |ws: &mut Workspace<W>| {
+            let mut changed = false;
+            for tile in ws.tiles_mut() {
+                let is_dimmed = highlight.is_some_and(|ids| !ids.contains(tile.window().id()));
+                let alpha = if is_dimmed { DIMMED_ALPHA } else { 1. };
+                changed |= tile.dim_to(f64::from(alpha), config);
+            }
+            changed
+        };
+        match &mut self.monitor_set {
+            MonitorSet::Normal { monitors, .. } => {
+                for mon in monitors {
+                    for ws in &mut mon.workspaces {
+                        mon.overview_needs_redraw |= update(ws);
+                    }
+                }
+            }
+            MonitorSet::NoOutputs { workspaces } => {
+                for ws in workspaces {
+                    update(ws);
+                }
+            }
+        }
+    }
+
     /// Outputs where the overview zoom started to change, or workspaces or columns to part, or
-    /// where a workspace label changed, since the last call. What caused it may have happened on
-    /// another output, so they need a redraw for the change to show.
+    /// windows to dim, or where a workspace label changed, since the last call. What caused it may
+    /// have happened on another output, so they need a redraw for the change to show.
     pub fn take_overview_redraws(&mut self) -> Vec<Output> {
         self.monitors_mut()
             .filter_map(|mon| {

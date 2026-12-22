@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use client::ClientId;
-use niri_config::Config;
+use niri_config::{Action, Config};
 use smithay::backend::input::{InputEvent, InputTime, KeyState, Keycode, TouchSlot};
 use smithay::utils::{Logical, Point};
 use wayland_client::protocol::wl_pointer;
@@ -1375,6 +1375,17 @@ fn touch_window_drag_in_the_overview_wins_over_four_fingers() {
         .layout
         .interactive_move_is_moving_above_output(&output));
     assert!(f.niri().layout.is_overview_open());
+}
+
+#[test]
+fn touch_window_drag_in_the_overview_goes_on_when_the_highlight_changes() {
+    let (mut f, _, on_window) = set_up_overview();
+    finger_down(&mut f, 1, 0, on_window);
+    hand_move(&mut f, 520, 1, on_window, (0., 1.));
+    assert!(touch_drags_window(&mut f));
+    let action = Action::SetOverviewHighlight(Some(vec![]));
+    f.niri_state().do_action(action, false, InputTime::now());
+    assert!(touch_drags_window(&mut f));
 }
 
 /// Short vertical four-finger swipes that end soon after their direction was decided (16 units):

@@ -937,8 +937,11 @@ impl State {
             return;
         }
 
-        if let Some(touch) = self.niri.seat.get_touch() {
-            touch.cancel(self);
+        // ashd: the shell sends highlights by itself, not to interrupt a drag or a swipe.
+        if !matches!(action, Action::SetOverviewHighlight(_)) {
+            if let Some(touch) = self.niri.seat.get_touch() {
+                touch.cancel(self);
+            }
         }
 
         // ashd: remember the focus for canvas reveal / edge-push.
@@ -2877,6 +2880,8 @@ impl State {
             action @ (Action::CanvasAddRegion(..) | Action::CanvasRemoveRegion(_)) => {
                 self.do_decor_action(action);
             }
+            // ashd: searching in the overview.
+            Action::SetOverviewHighlight(ids) => self.set_overview_highlight(ids),
         }
 
         // ashd: canvas reveal / edge-push after keyboard focus and move actions.

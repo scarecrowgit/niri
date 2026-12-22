@@ -142,7 +142,7 @@ pub enum SizingMode {
 
 pub trait LayoutElement {
     /// Type that can be used as a unique ID of this element.
-    type Id: PartialEq + std::fmt::Debug + Clone;
+    type Id: Eq + std::hash::Hash + std::fmt::Debug + Clone; // ashd: Eq + Hash
 
     /// Unique ID of this element.
     fn id(&self) -> &Self::Id;
@@ -402,6 +402,8 @@ pub struct Layout<W: LayoutElement> {
     overview_open: bool,
     /// The overview zoom progress.
     overview_progress: Option<OverviewProgress>,
+    /// ashd: windows that the open overview does not dim; `None` if it dims nothing.
+    overview_highlight: Option<std::collections::HashSet<W::Id>>,
     /// Configurable properties of the layout.
     options: Rc<Options>,
 }
@@ -809,6 +811,7 @@ impl<W: LayoutElement> Layout<W> {
             update_render_elements_time: Duration::ZERO,
             overview_open: false,
             overview_progress: None,
+            overview_highlight: None, // ashd
             options: Rc::new(options),
         }
     }
@@ -835,6 +838,7 @@ impl<W: LayoutElement> Layout<W> {
             update_render_elements_time: Duration::ZERO,
             overview_open: false,
             overview_progress: None,
+            overview_highlight: None, // ashd
             options: opts,
         }
     }
@@ -2644,6 +2648,12 @@ impl<W: LayoutElement> Layout<W> {
             }
         }
 
+        // ashd
+        assert!(
+            self.overview_open || self.overview_highlight.is_none(),
+            "only an open overview can have a highlight"
+        );
+
         let mut seen_workspace_id = HashSet::new();
         let mut seen_workspace_name = Vec::<String>::new();
 
@@ -2770,6 +2780,8 @@ impl<W: LayoutElement> Layout<W> {
 
     pub fn advance_animations(&mut self) {
         let _span = tracy_client::span!("Layout::advance_animations");
+
+        self.update_dimming(); // ashd
 
         let mut dnd_scroll = None;
         let mut is_dnd = false;
@@ -4890,6 +4902,11 @@ impl<W: LayoutElement> Layout<W> {
     }
 
     pub fn set_monitors_overview_state(&mut self) {
+        // ashd: the highlight ends with the overview, whatever closed it.
+        if !self.overview_open {
+            self.clear_overview_highlight();
+        }
+
         let MonitorSet::Normal { monitors, .. } = &mut self.monitor_set else {
             return;
         };
