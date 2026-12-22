@@ -2351,6 +2351,11 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         self.column_x(self.active_column_idx) + self.view_offset.target()
     }
 
+    /// ashd: width of all columns with the gaps between them.
+    pub fn strip_width(&self) -> f64 {
+        (self.column_x(self.columns.len()) - self.options.layout.gaps).max(0.)
+    }
+
     // HACK: pass a self.data iterator in manually as a workaround for the lack of method partial
     // borrowing. Note that this method's return value does not borrow the entire &Self!
     fn column_xs(&self, data: impl Iterator<Item = ColumnData>) -> impl Iterator<Item = f64> {

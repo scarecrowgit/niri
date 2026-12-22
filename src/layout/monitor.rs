@@ -10,6 +10,7 @@ use smithay::backend::renderer::element::utils::{
 use smithay::output::Output;
 use smithay::utils::{Logical, Point, Rectangle, Size};
 
+use super::canvas::AnimatedZoom; // ashd
 use super::fullscreen_ws::FullscreenReturn; // ashd
 use super::insert_hint_element::{InsertHintElement, InsertHintRenderElement};
 use super::scrolling::{Column, ColumnWidth};
@@ -81,7 +82,9 @@ pub struct Monitor<W: LayoutElement> {
     /// Whether the overview is open.
     pub(super) overview_open: bool,
     /// Progress of the overview zoom animation, 1 is fully in overview.
-    overview_progress: Option<OverviewProgress>,
+    pub(super) overview_progress: Option<OverviewProgress>,
+    /// ashd: zoom of the fully open overview.
+    pub(super) overview_target_zoom: AnimatedZoom,
     /// Clock for driving animations.
     pub(super) clock: Clock,
     /// Configurable properties of the layout as received from the parent layout.
@@ -343,6 +346,7 @@ impl<W: LayoutElement> Monitor<W> {
             insert_hint_render_loc: None,
             overview_open: false,
             overview_progress: None,
+            overview_target_zoom: AnimatedZoom::default(), // ashd
             workspace_switch: None,
             clock,
             base_options,
@@ -351,6 +355,7 @@ impl<W: LayoutElement> Monitor<W> {
         };
         // ashd: a hidden workspace is never the active one.
         monitor.ensure_active_visible();
+        monitor.refresh_overview_zoom(); // ashd
         monitor
     }
 
@@ -1165,6 +1170,7 @@ impl<W: LayoutElement> Monitor<W> {
         self.workspace_switch
             .as_ref()
             .is_some_and(|s| s.is_animation_ongoing())
+            || self.overview_target_zoom.is_animating() // ashd
             || self.workspaces.iter().any(|ws| ws.are_animations_ongoing())
     }
 
@@ -1487,7 +1493,7 @@ impl<W: LayoutElement> Monitor<W> {
 
     pub fn overview_zoom(&self) -> f64 {
         let progress = self.overview_progress.as_ref().map(|p| p.value());
-        compute_overview_zoom(&self.options, progress)
+        compute_overview_zoom(self.overview_target_zoom.value(), progress)
     }
 
     pub(super) fn set_overview_progress(&mut self, progress: Option<&super::OverviewProgress>) {
@@ -1566,7 +1572,10 @@ impl<W: LayoutElement> Monitor<W> {
                 // - first_y = to * from_height - switch_anim.value() * from_height - to * current_height
                 // - first_y = -switch_anim.value() * from_height + to * (from_height - current_height)
                 let from = progress_anim.from();
-                let from_zoom = compute_overview_zoom(&self.options, Some(from));
+                // ashd: the target may be changing too. With its current value here the position
+                // still starts and ends in the right place, and has no jumps in between.
+                let target_zoom = self.overview_target_zoom.value();
+                let from_zoom = compute_overview_zoom(target_zoom, Some(from));
                 let from_ws_height_with_gap = self.workspace_size_with_gap(from_zoom).h;
 
                 let zoom = self.overview_zoom();

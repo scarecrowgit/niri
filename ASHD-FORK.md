@@ -4,6 +4,7 @@ This branch (`ashd`) is a fork of upstream niri (base: `73a04441`, v26.04+). It 
 per-workspace **infinite canvas** window mode next to niri's scrolling strip. Everything else
 behaves exactly like upstream: with the default config, and on any workspace that never enters
 canvas mode, layout and rendering go through the same code paths with bit-identical numbers.
+The one exception is niri's overview, whose zoom fits the workspaces (see "Overview").
 
 The fork is kept rebasable: new logic lives in new files, and edits in upstream files are short
 and marked with a `// ashd:` comment (or a `ashd:` doc comment on new fields).
@@ -961,7 +962,7 @@ tiles with a strip now keep the grab point on the strip. Tests: `src/tests/title
 - Closing windows stay on their plane position while the view pans.
 - Moving a canvas window to another workspace animates from where it was drawn.
 - The interactive-move tile animates between the zooms of the workspaces under the pointer
-  (`MoveZoom` in `src/layout/canvas.rs`, canvas-zoom animation config).
+  (`AnimatedZoom` in `src/layout/canvas.rs`, canvas-zoom animation config).
 - Window-rule border / focus-ring widths are compensated under zoom like the layout ones.
 
 ### Hot path
@@ -1065,9 +1066,9 @@ binds {
 | `src/input/layer_focus_hook.rs` (new) | `LayerFocusHook` around `do_action()` |
 | `src/tests/ashd_focus.rs`, `src/tests/title_bar_input.rs`, `src/layout/tests/work_area.rs` (new) | tests |
 | `src/layout/scratch.rs` | visual index helpers, `resolve_workspace_index`, `ipc_workspace_idx` |
-| `src/layout/mod.rs` | `find_workspace_by_ref` / `move_workspace_to_idx` use visual indices; `mod work_area`; strip grab point; `MoveZoom` in `InteractiveMoveData` |
+| `src/layout/mod.rs` | `find_workspace_by_ref` / `move_workspace_to_idx` use visual indices; `mod work_area`; strip grab point; `AnimatedZoom` in `InteractiveMoveData` |
 | `src/layout/monitor.rs` | per-workspace work-area crop and outline pass; move-to-workspace animation origin under zoom |
-| `src/layout/canvas.rs`, `canvas_grid.rs`, `workspace/canvas_decor.rs` | `MoveZoom`; decorations laid out inside the clip; `WorkspaceCanvas.work_area` |
+| `src/layout/canvas.rs`, `canvas_grid.rs`, `workspace/canvas_decor.rs` | `AnimatedZoom`; decorations laid out inside the clip; `WorkspaceCanvas.work_area` |
 | `src/layout/floating/canvas_mode.rs`, `closing_window.rs` | closing windows follow the pan |
 | `src/layout/scrolling.rs` | `working_area()`, tab indicator past the ring gap |
 | `src/layout/tile.rs` | rule frame widths compensated under zoom |
@@ -2115,3 +2116,43 @@ the four triggers.
   since), the touchpad `on_gesture_swipe_*` glue, `wl_touch.cancel` reaching a real client
   (the test client has no `wl_touch`; only the smithay grab state is checked), the glide and
   snap feel, and whether 80 ms is enough for other contact losses than the recorded ones.
+
+## Overview
+
+### Zoom that fits the workspaces
+
+Upstream the open overview has the fixed zoom `overview { zoom }` (0.5 by default). Here that is
+the largest zoom, and every monitor has its own, so that its workspaces and strips fit:
+
+```text
+zoom = min(1 / (1.1 * rows), 1 / widest), between min(0.3, overview.zoom) and overview.zoom
+```
+
+- `rows` is the number of workspaces of the monitor, the empty last one included and hidden ones
+  not, but at least 2 and at most 3 (each takes 1.1 screen heights with its gap): 0.455 for one or
+  two, 0.303 for three. More workspaces scroll, they do not shrink further.
+- `widest` is the widest strip in screen widths (columns and the gaps between them), at least 1. A
+  canvas counts as one screen, floating windows do not count.
+- The zoom is chosen when the overview starts to open, by the key or the gesture, and again when
+  workspaces, columns, the output size or the config change. While the overview is on screen it
+  changes with the `overview-open-close` animation, never by a jump; `off` makes it immediate.
+- It does not change on any monitor while a window is dragged, so the places to drop it stay
+  where they are; it catches up after the drop. Opening the overview in the middle of a drag still
+  picks a zoom. A drag and drop between apps does not hold it.
+- A dragged window is drawn, hit-tested and dropped at the zoom of the output it is over, so it
+  changes size when it crosses to an output with another zoom and stays under the pointer.
+- When an output goes away, the monitor that gets its workspaces animates to its new zoom and the
+  others keep theirs. A new output has the right zoom from its first frame.
+
+`Monitor::overview_zoom` (with the progress of opening or closing applied) is the only source of
+the zoom on screen; there is no `Layout::overview_zoom` any more.
+
+| File | Change |
+| --- | --- |
+| `src/layout/overview_ext.rs` (new) | `fitted_zoom`, `ZOOM_FLOOR`, `Monitor::refresh_overview_zoom`; `Layout`: refreshing and advancing all monitors, the zoom under a dragged window |
+| `src/layout/monitor.rs` | `overview_target_zoom` field; it counts in `are_animations_ongoing`; `workspace_render_idx` uses it |
+| `src/layout/mod.rs` | `compute_overview_zoom` takes the monitor's zoom; refresh when opening and in `advance_animations`; callers use the zoom of the monitor they are about |
+| `src/layout/canvas.rs` | `AnimatedZoom` (was `MoveZoom`), `animate_to` |
+| `src/layout/scrolling.rs` | `strip_width` |
+| `src/niri.rs` | an added or removed output redraws the other ones, or their zoom animation would wait for the next redraw |
+| `src/layout/tests/overview.rs`, `src/tests/ashd_overview.rs` (new) | tests (`cargo test -p niri zoom_fits`, `overview_zoom`) |

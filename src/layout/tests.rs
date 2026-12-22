@@ -22,6 +22,7 @@ mod focus_vxwm; // ashd
 mod fullscreen;
 mod fullscreen_ws; // ashd
 mod mode_switch; // ashd
+mod overview; // ashd
 mod scratch; // ashd
 mod work_area; // ashd
 mod ws_by_index; // ashd

@@ -1043,15 +1043,10 @@ impl<W: LayoutElement> Layout<W> {
         if target == move_.canvas_zoom.target {
             return;
         }
-        let from = move_.canvas_zoom.value();
-        move_.canvas_zoom.target = target;
-        move_.canvas_zoom.anim = Some(Animation::new(
-            self.clock.clone(),
-            from,
-            target,
-            0.,
-            self.options.animations.canvas_zoom.0,
-        ));
+        let config = self.options.animations.canvas_zoom.0;
+        move_
+            .canvas_zoom
+            .animate_to(target, self.clock.clone(), config);
     }
 
     /// Shift (unzoomed units) that makes an interactively moved tile's edges meet the edges of
@@ -1155,21 +1150,21 @@ pub fn snap_delta(
     Point::from((dx, dy))
 }
 
-/// ashd: zoom of an interactively moved tile, animated when it moves between workspaces with
-/// different zooms.
+/// ashd: a zoom that changes with an animation: of an interactively moved tile, when it moves
+/// between workspaces with different zooms, and of a monitor's open overview.
 #[derive(Debug)]
-pub struct MoveZoom {
+pub struct AnimatedZoom {
     pub(super) target: f64,
     pub(super) anim: Option<Animation>,
 }
 
-impl Default for MoveZoom {
+impl Default for AnimatedZoom {
     fn default() -> Self {
         Self::settled(1.)
     }
 }
 
-impl MoveZoom {
+impl AnimatedZoom {
     pub fn settled(zoom: f64) -> Self {
         Self {
             target: zoom,
@@ -1182,6 +1177,13 @@ impl MoveZoom {
             Some(anim) if !anim.is_done() => anim.value().max(0.01),
             _ => self.target,
         }
+    }
+
+    /// Changes the zoom to `target`, starting from the current value.
+    pub fn animate_to(&mut self, target: f64, clock: Clock, config: niri_config::Animation) {
+        let from = self.value();
+        self.target = target;
+        self.anim = Some(Animation::new(clock, from, target, 0., config));
     }
 
     pub fn is_animating(&self) -> bool {

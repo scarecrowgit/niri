@@ -3444,6 +3444,10 @@ impl Niri {
 
         // Must be last since it will call queue_redraw(output) which needs things to be filled-in.
         self.reposition_outputs(Some(&output));
+
+        // ashd: workspaces may have moved here from the other outputs, whose overview zoom then
+        // changes.
+        self.queue_redraw_all();
     }
 
     pub fn output_exists(&self, output: &Output) -> bool {
@@ -3532,6 +3536,9 @@ impl Niri {
         if self.window_mru_ui.output() == Some(output) {
             self.cancel_mru();
         }
+
+        // ashd: the workspaces moved to the other outputs, whose overview zoom then changes.
+        self.queue_redraw_all();
     }
 
     pub fn output_resized(&mut self, output: &Output) {

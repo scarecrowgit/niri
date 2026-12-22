@@ -87,6 +87,7 @@ pub mod fullscreen_ws;
 pub mod insert_hint_element;
 pub mod monitor;
 pub mod opening_window;
+pub mod overview_ext; // ashd
 pub mod ring_spin; // ashd
 pub mod scratch; // ashd
 pub mod scrolling;
@@ -482,7 +483,7 @@ struct InteractiveMoveData<W: LayoutElement> {
     /// moves over some different workspace though, this override will reset.
     pub(self) workspace_config: Option<(WorkspaceId, niri_config::LayoutPart)>,
     /// ashd: zoom the tile is drawn at (the zoom of the canvas under the pointer, animated).
-    pub(self) canvas_zoom: canvas::MoveZoom,
+    pub(self) canvas_zoom: canvas::AnimatedZoom,
     /// ashd: shift that makes the tile's edges meet a neighbour's edge over a canvas, in
     /// unzoomed units (scaled by the zoom the tile is drawn at). Zero elsewhere.
     pub(self) canvas_snap: Point<f64, Logical>,
@@ -2494,7 +2495,7 @@ impl<W: LayoutElement> Layout<W> {
                 // ashd: over a canvas the tile is drawn at the canvas zoom.
                 let canvas_zoom = self.interactive_move_canvas_zoom(move_);
                 if self.overview_progress.is_some() {
-                    let zoom = self.overview_zoom() * canvas_zoom;
+                    let zoom = self.interactive_move_overview_zoom() * canvas_zoom;
                     let tile_pos = move_.tile_render_location(zoom);
                     let pos_within_tile = (pos_within_output - tile_pos).downscale(zoom);
                     // During the overview animation, we cannot do input hits because we cannot
@@ -2561,18 +2562,13 @@ impl<W: LayoutElement> Layout<W> {
         }
     }
 
-    pub fn overview_zoom(&self) -> f64 {
-        let progress = self.overview_progress.as_ref().map(|p| p.value());
-        compute_overview_zoom(&self.options, progress)
-    }
-
     #[cfg(test)]
     fn verify_invariants(&self) {
         use std::collections::HashSet;
 
         use approx::assert_abs_diff_eq;
 
-        let zoom = self.overview_zoom();
+        let zoom = self.interactive_move_overview_zoom(); // ashd
 
         let mut move_win_id = None;
         if let Some(state) = &self.interactive_move {
@@ -2904,6 +2900,9 @@ impl<W: LayoutElement> Layout<W> {
                 }
             }
         }
+
+        // ashd: after the monitors cleaned up their workspaces.
+        self.advance_overview_zoom();
     }
 
     pub fn are_animations_ongoing(&self, output: Option<&Output>) -> bool {
@@ -2954,7 +2953,7 @@ impl<W: LayoutElement> Layout<W> {
 
         self.update_render_elements_time = self.clock.now();
 
-        let zoom = self.overview_zoom();
+        let zoom = self.interactive_move_overview_zoom(); // ashd
         if let Some(InteractiveMoveState::Moving(move_)) = &mut self.interactive_move {
             if output.is_none_or(|output| move_.output == *output) {
                 let pos_within_output = move_.tile_render_location(zoom);
@@ -3899,15 +3898,14 @@ impl<W: LayoutElement> Layout<W> {
         timestamp: Duration,
         is_touchpad: bool,
     ) -> Option<Option<Output>> {
-        let zoom = self.overview_zoom();
-        let delta_x = delta_x / zoom;
-
         let monitors = match &mut self.monitor_set {
             MonitorSet::Normal { monitors, .. } => monitors,
             MonitorSet::NoOutputs { .. } => return None,
         };
 
         for monitor in monitors {
+            let delta_x = delta_x / monitor.overview_zoom(); // ashd: per monitor
+
             for ws in &mut monitor.workspaces {
                 if let Some(refresh) =
                     ws.view_offset_gesture_update(delta_x, timestamp, is_touchpad)
@@ -3958,6 +3956,7 @@ impl<W: LayoutElement> Layout<W> {
     /// gesture was recognised. It counts from the next update on, for the position and, with the
     /// times it was made at, for the velocity.
     pub fn overview_gesture_begin_with(&mut self, tracker: SwipeTracker) {
+        self.refresh_overview_zoom(); // ashd
         self.overview_open = true;
 
         let value = self.overview_progress.take().map_or(0., |p| p.value());
@@ -4132,7 +4131,12 @@ impl<W: LayoutElement> Layout<W> {
                     return false;
                 }
 
-                let zoom = self.overview_zoom();
+                // ashd: the window is still on its workspace, so it moves in the zoom of that
+                // monitor.
+                let zoom = self
+                    .monitors()
+                    .find(|mon| mon.has_window(&window_id))
+                    .map_or(1., |mon| mon.overview_zoom());
                 let delta = delta.downscale(zoom);
 
                 pointer_delta += delta;
@@ -4266,13 +4270,13 @@ impl<W: LayoutElement> Layout<W> {
                     pointer_ratio_within_window,
                     output_config,
                     workspace_config,
-                    canvas_zoom: canvas::MoveZoom::default(), // ashd
-                    canvas_snap: Point::from((0., 0.)),       // ashd
+                    canvas_zoom: canvas::AnimatedZoom::default(), // ashd
+                    canvas_snap: Point::from((0., 0.)),           // ashd
                     canvas_snap_from: Some(pointer_pos_within_output), // ashd
                 };
                 // ashd: starts at the zoom of the workspace it is on, without animation.
                 data.canvas_zoom =
-                    canvas::MoveZoom::settled(self.interactive_move_canvas_zoom_target(&data));
+                    canvas::AnimatedZoom::settled(self.interactive_move_canvas_zoom_target(&data));
 
                 if let Some((tile_pos, zoom)) = tile_pos {
                     // ashd: the tile is drawn at the zoom of the workspace under the pointer.
@@ -4889,6 +4893,7 @@ impl<W: LayoutElement> Layout<W> {
     }
 
     pub fn toggle_overview(&mut self) {
+        self.refresh_overview_zoom(); // ashd
         self.overview_open = !self.overview_open;
 
         let from = self.overview_progress.take().map_or(0., |p| p.value());
@@ -4954,7 +4959,7 @@ impl<W: LayoutElement> Layout<W> {
     ) {
         let _span = tracy_client::span!("Layout::store_unmap_snapshot");
 
-        let zoom = self.overview_zoom();
+        let zoom = self.interactive_move_overview_zoom(); // ashd
 
         if let Some(InteractiveMoveState::Moving(move_)) = &mut self.interactive_move {
             if move_.tile.window().id() == window {
@@ -4979,6 +4984,7 @@ impl<W: LayoutElement> Layout<W> {
         match &mut self.monitor_set {
             MonitorSet::Normal { monitors, .. } => {
                 for mon in monitors {
+                    let zoom = mon.overview_zoom(); // ashd: per monitor
                     for (ws, geo) in mon.workspaces_with_render_geo_mut(false) {
                         if ws.has_window(window) {
                             ws.store_unmap_snapshot_if_empty(
@@ -5048,7 +5054,7 @@ impl<W: LayoutElement> Layout<W> {
     ) {
         let _span = tracy_client::span!("Layout::start_close_animation_for_window");
 
-        let zoom = self.overview_zoom();
+        let zoom = self.interactive_move_overview_zoom(); // ashd
 
         if let Some(InteractiveMoveState::Moving(move_)) = &mut self.interactive_move {
             if move_.tile.window().id() == window {
@@ -5118,7 +5124,7 @@ impl<W: LayoutElement> Layout<W> {
         let scale = Scale::from(move_.output.current_scale().fractional_scale());
         // ashd: over a canvas the tile is drawn at the canvas zoom.
         let canvas_zoom = self.interactive_move_canvas_zoom(move_);
-        let zoom = self.overview_zoom() * canvas_zoom;
+        let zoom = self.interactive_move_overview_zoom() * canvas_zoom;
         let pos_in_backdrop = move_.tile_render_location(zoom);
         let xray_pos = XrayPos::new(pos_in_backdrop, zoom);
         // ashd: same minifying filter as the canvas windows it is dragged over.
@@ -5300,12 +5306,10 @@ impl<W: LayoutElement> Default for MonitorSet<W> {
     }
 }
 
-fn compute_overview_zoom(options: &Options, overview_progress: Option<f64>) -> f64 {
-    // Clamp to some sane values.
-    let zoom = options.overview.zoom.clamp(0.0001, 0.75);
-
+/// `target_zoom` is the zoom of the fully open overview (ashd: every monitor has its own).
+fn compute_overview_zoom(target_zoom: f64, overview_progress: Option<f64>) -> f64 {
     if let Some(p) = overview_progress {
-        (1. - p * (1. - zoom)).max(0.0001)
+        (1. - p * (1. - target_zoom)).max(0.0001)
     } else {
         1.
     }
