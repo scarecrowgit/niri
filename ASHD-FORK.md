@@ -2246,7 +2246,9 @@ The keys of the shell's search field act on the active window, so the ring has t
   the active window of every workspace, which is fine where the active workspace is always in the middle.
 - The ring gets at least 2 physical px wide on the screen (`RING_WIDTH`), whatever the zoom and the
   scale, growing with the progress of opening. Where it would stick out of the window by more than
-  the `gaps` of the layout, it takes the room from its own `gap`. Tile sizes do not change.
+  the `gaps` of the layout, it takes the room from its own `gap`. Tile sizes do not change. Its pieces
+  overlap by a pixel there: each of them is rounded to pixels after scaling, which left gaps at the
+  corners.
 
 Known limit: only the ring gets wider, not the border, which is a part of the size of the window. Where
 the ring is off or drawn as the border (`canvas-style "border"`) a thin line is all there is.

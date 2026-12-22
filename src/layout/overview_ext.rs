@@ -291,7 +291,11 @@ impl<W: LayoutElement> Tile<W> {
             Some(_) => f64::INFINITY,
             None => self.options.layout.gaps,
         };
-        self.focus_ring_mut().set_extra_width(extra, gaps);
+        let pixel = match share {
+            0. => 0.,
+            _ => 1. / (zoom * self.scale()),
+        };
+        self.focus_ring_mut().set_extra_width(extra, gaps, pixel);
     }
 
     /// The opacity that the highlight gives to the tile.
