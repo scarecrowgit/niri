@@ -461,6 +461,7 @@ impl<W: LayoutElement> Monitor<W> {
 
         // ashd: workspace switches run in visual indices (hidden workspaces don't count).
         let visual_idx = self.visual_idx(idx);
+        self.workspace_partings.item_inserted(visual_idx); // ashd
         if let Some(switch) = &mut self.workspace_switch {
             if visual_idx as f64 <= switch.target_idx() {
                 switch.offset(1);

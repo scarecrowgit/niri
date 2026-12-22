@@ -223,12 +223,13 @@ impl State {
         if under.overview {
             return false;
         }
-        // Not the wallpaper (the empty plane belongs to the touch gestures).
-        if under
-            .layer
-            .as_ref()
-            .is_some_and(|layer| layer.layer() == Layer::Background)
-        {
+        // Not the wallpaper (the empty plane belongs to the touch gestures), nor what is drawn with
+        // the workspaces while the overview closes.
+        let is_overview_on_screen = self.niri.layout.is_overview_on_screen();
+        if under.layer.as_ref().is_some_and(|layer| {
+            layer.layer() == Layer::Background
+                || layer.layer() == Layer::Bottom && is_overview_on_screen
+        }) {
             return false;
         }
         let Some((surface, _)) = under.surface else {
@@ -399,13 +400,15 @@ impl State {
         emu.lifted_at = Some(time);
         let tap = emu.is_tap(time);
         if emu.edge && !emu.pressed && !emu.released {
-            // A tap at the edge: click now.
+            // A tap at the edge: click now, unless the surface is gone in the meantime.
             let pos = emu.pos;
-            emu.pressed = true;
             emu.released = true;
-            self.touch_pointer_motion(pos, time);
-            self.touch_pointer_button(ButtonState::Pressed, time);
-            self.touch_pointer_button(ButtonState::Released, time);
+            if self.touch_needs_pointer(pos) {
+                self.niri.touch_pointer.as_mut().unwrap().pressed = true;
+                self.touch_pointer_motion(pos, time);
+                self.touch_pointer_button(ButtonState::Pressed, time);
+                self.touch_pointer_button(ButtonState::Released, time);
+            }
         } else if tap && emu.pressed && !emu.released {
             // A tap: the click right away.
             emu.released = true;

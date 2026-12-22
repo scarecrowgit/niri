@@ -739,6 +739,11 @@ enum Op {
         timestamp: Duration,
     },
     OverviewGestureEnd,
+    // ashd
+    SetOverviewHighlight {
+        #[proptest(strategy = "prop::option::of(prop::collection::vec(1..=5usize, 0..3))")]
+        ids: Option<Vec<usize>>,
+    },
     InteractiveMoveBegin {
         #[proptest(strategy = "1..=5usize")]
         window: usize,
@@ -1813,6 +1818,10 @@ impl Op {
             }
             Op::OverviewGestureEnd => {
                 layout.overview_gesture_end();
+            }
+            // ashd
+            Op::SetOverviewHighlight { ids } => {
+                layout.set_overview_highlight(ids.map(|ids| ids.into_iter().collect()));
             }
             Op::InteractiveMoveBegin {
                 window,

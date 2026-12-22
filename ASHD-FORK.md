@@ -1939,7 +1939,9 @@ and release (`src/input/touch_pointer.rs`).
   first landed on a panel still close the overview, and the panel gets no click. A touch keeps
   its owner to the end: an overview drag that passes over a panel presses nothing there, and a
   drag from a panel over a window goes on in the panel. While one finger holds a panel, another
-  one beside it is the overview's.
+  one beside it is the overview's. Known limit: a finger that lands within 80 ms after one left a
+  panel is taken for the same one ("Dropouts" below) wherever it lands, so a quick tap on a window
+  right after one on a panel does nothing.
 - Emulation: niri's own pointer handlers get a synthetic absolute motion and a left button
   (`EmulatedPointer` backend), so focus, activation, Mod + click, title bars and grabs behave
   as for a mouse. The hot corner is not triggered and the cursor stays hidden (pointer
@@ -1959,7 +1961,8 @@ and release (`src/input/touch_pointer.rs`).
   very edge over the bar or rail would otherwise be a press there plus a drag. Touches starting
   within 16 px of an output edge (`TOUCH_EMULATION_EDGE`; the recorded edge drag started at
   x = 0) press nothing while they move: if they lift as a tap they click then, if they move
-  more than 8 px nothing is sent. Whether a press-drag-release from the edge would have clicked
+  more than 8 px nothing is sent. If the surface has gone by the time the finger lifts, there is
+  no click either. Whether a press-drag-release from the edge would have clicked
   in GPUI depends on the element (a click needs press and release on the same element; but
   mouse-down handlers act at once), so the rule avoids it either way.
 - Tested (`cargo test -p niri ashd_touch_pointer`, two clients: one without `wl_touch`, one
@@ -1974,7 +1977,7 @@ and release (`src/input/touch_pointer.rs`).
   overview and the active window alone (open, half open under a swipe, with the cursor hidden by
   typing), a tap beside the input region picks the window there, drags stay with whoever got the
   press, four fingers close the overview without a click, bottom and background surfaces get
-  nothing, and closing the overview under a held finger leaves no button or grab behind. Not
+  nothing, a tap at the edge picks nothing once the surface there is gone, and closing the overview under a held finger leaves no button or grab behind. Not
   tested: GPUI itself, Zed, hardware.
 
 ### Touchscreen recording
@@ -2321,8 +2324,8 @@ windows (`02  code  ·  4`, `05  ·  1`, `06  ·  empty`).
 - A text wider than the workspace ends in an ellipsis. It is cut for the width at the zoom that the
   overview is going to, and cropped to the workspace until it gets there, so the text is not
   rasterized again while the zoom changes.
-- If the gap (0.1 of the workspace height) is lower than the text, on a very small output or with a
-  small `overview.zoom`, there are no labels.
+- If the gap (0.1 of the workspace height) in the open overview is lower than the text, on a very small
+  output or with a small `overview.zoom`, there are no labels, on the way there either.
 - Labels are behind the workspaces, the insert hint and the dragged window, and above the workspace
   shadows and the backdrop. They take no input: a click there is a click on the backdrop.
 

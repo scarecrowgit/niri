@@ -1174,6 +1174,60 @@ fn parting_survives_changes_during_a_drag() {
     assert!(!layout.are_animations_ongoing(None));
 }
 
+#[test]
+fn parting_counts_only_the_workspaces_in_the_row() {
+    // The hidden workspace is above the other ones, and one more between them.
+    let hidden = |ws_name| {
+        Op::Scratch(ScratchOp::AddHiddenWorkspace {
+            ws_name,
+            output_names: vec![],
+        })
+    };
+    let mut ops = output_with_windows(1, [1, 2, 3]);
+    ops.push(hidden(1));
+    let mut layout = check_ops_with_options(options(), ops);
+    check_ops_on_layout(
+        &mut layout,
+        [
+            Op::MoveWorkspaceUp,
+            hidden(2),
+            Op::ToggleOverview,
+            Op::CompleteAnimations,
+        ],
+    );
+    let real_idx = |layout: &Layout<TestWindow>, id| {
+        let mut workspaces = monitor(layout, 1).workspaces.iter();
+        workspaces.position(|ws| ws.has_window(&id)).unwrap()
+    };
+    let hidden_above = monitor(&layout, 1).is_hidden_idx(0);
+    assert!(hidden_above && real_idx(&layout, 1) > 0);
+    let tops = |layout: &Layout<TestWindow>| {
+        let mon = monitor(layout, 1);
+        let geo = mon.workspaces_with_render_geo_cull(false);
+        let used = geo.filter(|(ws, _)| ws.has_window(&1) || ws.has_window(&2));
+        used.map(|(_, geo)| geo.loc.y).collect::<Vec<_>>()
+    };
+
+    // It parts between the windows 1 and 2.
+    let before = tops(&layout);
+    let half = ws_height(&layout) * WS_PART / 2.;
+    let gap = Point::from((640., before[1] - 10.));
+    drag(&mut layout, 3, gap);
+    advance(&mut layout, 0);
+    finish_animations(&mut layout);
+    assert_moved(&tops(&layout), &before, &[-half, half]);
+
+    // A new workspace above them does not change who is on which side.
+    let idx = real_idx(&layout, 1);
+    let mon = layout.monitors_mut().next().unwrap();
+    let count = mon.visible_workspace_count();
+    let sides = mon.workspace_partings.offsets(count);
+    mon.add_workspace_at(idx);
+    let now = mon.workspace_partings.offsets(count + 1);
+    assert_eq!(now[1..], sides);
+    assert_eq!(now[0], -1.);
+}
+
 /// [`options`] with the labels of the workspaces on.
 fn options_with_labels() -> Options {
     let mut options = options();

@@ -424,6 +424,10 @@ impl<W: LayoutElement> Monitor<W> {
         let scale = self.scale().fractional_scale();
         let view = Rectangle::from_size(self.view_size());
         let gap = self.workspace_gap(self.overview_zoom());
+        // Where there is no room for the text in the open overview, it does not show up on the way
+        // there either.
+        let zoom = f64::min(self.overview_zoom(), self.overview_target_zoom.target);
+        let least_gap = self.workspace_gap(zoom);
         // The text is cut for the width that the workspaces are going to have, so that it is not
         // rasterized again on every frame while the zoom changes.
         let max_width = self.workspace_size(self.overview_target_zoom.target).w;
@@ -458,7 +462,7 @@ impl<W: LayoutElement> Monitor<W> {
             let Some(texture) = texture else { continue };
 
             let size = texture.logical_size();
-            if size.h > gap {
+            if size.h > least_gap {
                 continue;
             }
             // Closer to the workspace in a low gap, to stay in it.

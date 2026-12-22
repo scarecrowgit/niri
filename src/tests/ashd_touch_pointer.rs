@@ -720,6 +720,74 @@ fn overview_touch_on_bottom_and_background_is_the_overviews() {
 }
 
 #[test]
+fn overview_tap_at_the_edge_picks_no_window_once_the_surface_is_gone() {
+    for stays in [true, false] {
+        let everywhere = (0, 0, i32::from(OUTPUT.0), i32::from(OUTPUT.1));
+        let mut o = set_up_overview_with(Layer::Overlay, "", Some(everywhere));
+        // A strip that is longer than the screen.
+        let (b, _) = o.s.touchy.clone();
+        for _ in 0..6 {
+            let window = o.s.f.client(b).create_window();
+            let surface = window.surface.clone();
+            window.commit();
+            o.s.f.roundtrip(b);
+            let window = o.s.f.client(b).window(&surface);
+            window.attach_new_buffer();
+            window.set_size(1800, 900);
+            window.ack_last_and_commit();
+            o.s.f.double_roundtrip(b);
+        }
+        o.s.f.niri_complete_animations();
+        let active = o.active();
+        let on_window = |f: &mut Fixture, y: &f64| {
+            let output = f.niri_output(1);
+            let layout = &f.niri().layout;
+            layout.window_under(&output, (3., *y).into()).is_some()
+        };
+        let y = (0..100).map(|y| f64::from(y) * 10. + 20.);
+        let y = y.into_iter().find(|y| on_window(&mut o.s.f, y)).unwrap();
+
+        // Nothing is pressed at the edge before the finger lifts.
+        down(&mut o.s.f, 10, 0, 3., y);
+        assert_eq!(pointer_events(&mut o.s), []);
+        let (id, surface) = o.s.touchless.clone();
+        if !stays {
+            let layer = o.s.f.client(id).layer(&surface);
+            layer.attach_null();
+            layer.commit();
+            o.s.f.double_roundtrip(id);
+        }
+        up(&mut o.s.f, 60, 0);
+        if stays {
+            assert_eq!(pointer_events(&mut o.s), click_at((3., y)));
+        }
+        grace_over(&mut o.s.f);
+        assert!(o.is_open(), "{stays}");
+        assert_eq!(o.active(), active, "{stays}");
+    }
+}
+
+#[test]
+fn touch_on_a_bottom_surface_while_the_overview_closes_is_no_click() {
+    let everywhere = (0, 0, i32::from(OUTPUT.0), i32::from(OUTPUT.1));
+    let mut o = set_up_overview_with(Layer::Bottom, "", Some(everywhere));
+    let config = "animations { overview-open-close { duration-ms 1000; curve \"linear\"; }; }";
+    let config = Config::parse_mem(config).unwrap();
+    o.s.f.niri_state().reload_config(Ok(config));
+    o.s.f.niri().layout.close_overview();
+    // It is drawn smaller, with the workspaces.
+    let (_, y) = o.on_surface;
+    down(&mut o.s.f, 10, 0, 1900., y);
+    up(&mut o.s.f, 60, 0);
+    grace_over(&mut o.s.f);
+    assert_eq!(pointer_events(&mut o.s), []);
+    o.s.f.niri_complete_animations();
+    down(&mut o.s.f, 1000, 0, 1900., y);
+    up(&mut o.s.f, 1060, 0);
+    assert_eq!(pointer_events(&mut o.s), click_at((1900., y)));
+}
+
+#[test]
 fn overview_closing_under_the_finger_ends_the_press_on_the_shell() {
     // The surface stays (a bar), or goes away with the overview (the search field).
     for stays in [true, false] {

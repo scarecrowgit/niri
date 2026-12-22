@@ -370,8 +370,11 @@ fn egl_overview_labels_are_in_the_gaps_at_any_zoom() {
 fn egl_overview_labels_that_do_not_fit_in_the_gap_are_not_drawn() {
     // The gaps are about 11 px high.
     let mut f = set_up_labels(LABELS, &["one", "two"], (640, 360));
-    open_overview_to(&mut f, 1.);
-    assert_eq!(labels(&mut f), []);
+    // Nor do they flash up on the way, where the gaps are higher.
+    for progress in [0.2, 0.5, 0.8, 1.] {
+        open_overview_to(&mut f, progress);
+        assert_eq!(labels(&mut f), [], "{progress}");
+    }
 }
 
 #[test]
