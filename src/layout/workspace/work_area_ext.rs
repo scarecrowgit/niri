@@ -30,10 +30,24 @@ impl<W: LayoutElement> Workspace<W> {
         let mask_color = self.options.layout.background_color;
         let scale = self.scale.fractional_scale();
         // The struts are part of the theme's layout: floating themes inset the area with them.
-        let area = self.scrolling.working_area();
+        let mut area = self.scrolling.working_area();
+        if let Some(ends) = self.scrolling.drawn_ends().filter(|_| !self.is_canvas()) {
+            area = self.canvas.work_area.area_around_strip(area, ends);
+        }
+        let view_width = self.view_size.w;
         self.canvas
             .work_area
-            .update(&config, area, mask_color, scale, active);
+            .update(&config, area, view_width, mask_color, scale, active);
+    }
+
+    /// Sets how far the screen reaches past the workspace on each side, in workspace pixels.
+    pub fn set_beside(&mut self, beside: f64) {
+        self.canvas.work_area.set_beside(beside);
+    }
+
+    #[cfg(test)]
+    pub fn work_area_decor(&self) -> &crate::layout::work_area::WorkAreaDecor {
+        &self.canvas.work_area
     }
 
     /// Whether the workspace draws a working area outline or corner masks.

@@ -1223,7 +1223,7 @@ impl<W: LayoutElement> Monitor<W> {
 
         // ashd: in the overview the rings are wider, and only the active window of the active
         // workspace has the one with the focus: the other ones are in sight too.
-        self.update_ring_zoom();
+        self.update_for_overview_zoom();
         let active_id = self.active_workspace_ref().id();
         let is_in_overview = self.overview_progress.is_some();
         let is_active = |ws: &Workspace<W>| is_active && (!is_in_overview || ws.id() == active_id);

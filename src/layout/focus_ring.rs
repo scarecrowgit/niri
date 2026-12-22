@@ -334,6 +334,12 @@ impl FocusRing {
         self.spinning && !self.config.off
     }
 
+    /// ashd: size of what the last update has drawn it around.
+    #[cfg(test)]
+    pub fn inner_size(&self) -> Size<f64, Logical> {
+        self.full_size - Size::from((self.width(), self.width())).upscale(2.)
+    }
+
     /// ashd: how far around the window the last update has drawn it.
     #[cfg(test)]
     pub fn reach(&self) -> f64 {

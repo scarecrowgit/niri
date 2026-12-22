@@ -907,6 +907,7 @@ the main area with `struts`).
   animations and the overview zoom. Not clipped: floating windows on strip workspaces, windows
   moving between workspaces, the interactive-move tile, and fullscreen or maximized-to-edges
   windows — while one of those is in view the workspace has no clip and no outline.
+  In the overview the area of a strip is wider ("Long strips and the working area").
 - `corner-radius`: content is cropped to the rectangle (smithay `CropRenderElement`); each
   corner square then gets a mask in the layout `background-color` outside the rounded corner
   (border shader). With a wallpaper (background layer surface) these few corner pixels show the
@@ -2215,6 +2216,22 @@ own does not count.
 with, sets the result for the output, screencasts and xray effects alike. The new
 `OutputState::backdrop_color` keeps the colour from the config. Tests: `cargo test -p niri backdrop`.
 
+### Long strips and the working area
+
+With `work-area { clip true }` ("Work area outline and clip") a strip is cut to the working area of its
+workspace. In the overview the strip is in sight beside the workspace, so there the area gets wider,
+growing with the zoom: as far as the strip reaches, but no further than out of the screen. The clip, the
+outline and the corner masks move together. The masks have the colour of the workspace, so there are
+none beside it. A strip that fits keeps its area, and so does a canvas, which shows only its view.
+
+`WorkAreaDecor::area_around_strip` (`src/layout/work_area.rs`), `ScrollingSpace::drawn_ends`,
+`Workspace::set_beside`, set by `Monitor::update_for_overview_zoom`. Tests: `cargo test -p niri
+work_area`.
+
+Known limit: the zoom fits the width of the strip, not where it is. With `center-focused-column
+"always"` and the first or last column active, half of a long strip can be off the screen on one side
+while the other side is empty.
+
 ### The focus ring
 
 The keys of the shell's search field act on the active window, so the ring has to show it:
@@ -2232,7 +2249,7 @@ the ring is off or drawn as the border (`canvas-style "border"`) a thin line is 
 
 | File | Change |
 | --- | --- |
-| `src/layout/overview_ext.rs` | `Tile::set_ring_zoom`; `Monitor::update_ring_zoom`; `Layout`: `update_dragged_ring_zoom`, `is_overview_on_screen`, `is_active` |
+| `src/layout/overview_ext.rs` | `Tile::set_ring_zoom`; `Monitor::update_for_overview_zoom`; `Layout`: `update_dragged_ring_zoom`, `is_overview_on_screen`, `is_active` |
 | `src/layout/focus_ring.rs` | `set_extra_width` |
 | `src/layout/{mod,monitor}.rs` | set the width before the render elements are updated; which workspace has the focus |
 | `src/niri.rs` | `refresh_layout`: the layout stays active under a layer surface; redraw when that ends |

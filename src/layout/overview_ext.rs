@@ -365,11 +365,16 @@ impl<W: LayoutElement> Monitor<W> {
         }
     }
 
-    /// Fits the focus rings of all windows to the overview zoom, see [`Tile::set_ring_zoom`].
-    pub(super) fn update_ring_zoom(&mut self) {
+    /// Fits everything else to the overview zoom: the focus rings of all windows
+    /// ([`Tile::set_ring_zoom`]) and the working areas ([`Workspace::set_beside`]). To be called
+    /// before the render elements are updated.
+    pub(super) fn update_for_overview_zoom(&mut self) {
         let share = self.overview_share();
         let zoom = self.overview_zoom();
+        let width = self.view_size().w;
+        let beside = f64::max((width / zoom - width) / 2., 0.);
         for ws in &mut self.workspaces {
+            ws.set_beside(beside);
             let zoom = zoom * ws.canvas_zoom();
             for tile in ws.tiles_mut() {
                 tile.set_ring_zoom(zoom, share);

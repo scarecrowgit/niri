@@ -24,7 +24,8 @@
 //! workspace every frame it changes.
 //!
 //! Everything is per workspace in workspace-local coordinates, so the clip follows each workspace
-//! through workspace switch animations and the overview zoom.
+//! through workspace switch animations and the overview zoom. In the overview, the area of a strip
+//! workspace gets wider with the strip ([`WorkAreaDecor::area_around_strip`]).
 
 use niri_config::{Color, CornerRadius, GradientInterpolation, WorkArea};
 use smithay::utils::{Logical, Point, Rectangle, Size};
@@ -51,7 +52,10 @@ pub struct WorkAreaDecor {
     show_outline: bool,
     masks: [BorderRenderElement; 4],
     mask_locs: [Point<f64, Logical>; 4],
-    show_masks: bool,
+    show_masks: [bool; 4],
+    /// How far the screen reaches past the workspace on each side, in workspace pixels: 0 except
+    /// in the overview.
+    beside: f64,
 }
 
 impl Default for WorkAreaDecor {
@@ -63,7 +67,8 @@ impl Default for WorkAreaDecor {
             show_outline: false,
             masks: Default::default(),
             mask_locs: Default::default(),
-            show_masks: false,
+            show_masks: [false; 4],
+            beside: 0.,
         }
     }
 }
@@ -80,12 +85,37 @@ fn outline_config(config: &WorkArea) -> niri_config::FocusRing {
 }
 
 impl WorkAreaDecor {
+    /// Sets how far the screen reaches past the workspace on each side.
+    pub fn set_beside(&mut self, beside: f64) {
+        self.beside = beside;
+    }
+
+    /// The working area `area` of a strip that is drawn from `left` to `right`. In the overview the
+    /// strip is in sight beside the workspace too, so the area gets as wide as the strip there, but
+    /// not wider than the screen: by then its edge is out of sight.
+    pub fn area_around_strip(
+        &self,
+        area: Rectangle<f64, Logical>,
+        (left, right): (f64, f64),
+    ) -> Rectangle<f64, Logical> {
+        // Twice as far as the screen, as the area starts inside the workspace.
+        let max = 2. * self.beside;
+        let left = (area.loc.x - left).clamp(0., max);
+        let right = (right - area.loc.x - area.size.w).clamp(0., max);
+        Rectangle::new(
+            area.loc - Point::from((left, 0.)),
+            area.size + Size::from((left + right, 0.)),
+        )
+    }
+
     /// Recomputes everything for the working area `area`; `active` is false while nothing should
-    /// be drawn or clipped (off in the config, fullscreen window in view).
+    /// be drawn or clipped (off in the config, fullscreen window in view). `view_width` is the
+    /// width of the workspace.
     pub fn update(
         &mut self,
         config: &WorkArea,
         area: Rectangle<f64, Logical>,
+        view_width: f64,
         mask_color: Color,
         scale: f64,
         active: bool,
@@ -128,8 +158,8 @@ impl WorkAreaDecor {
         // Corner masks: in each `radius`-sized corner square, the part outside the rounded
         // corner. Each is a border-shader quad of a band of width `radius` around the area with
         // an outer radius of `2 * radius` (so the inner edge is the area with `radius`).
-        self.show_masks = self.clip.is_some() && radius > 0.;
-        if self.show_masks {
+        self.show_masks = [false; 4];
+        if self.clip.is_some() && radius > 0. {
             let r = radius;
             let size = Size::from((r, r));
             let corners = [
@@ -159,6 +189,8 @@ impl WorkAreaDecor {
                 );
             }
             self.mask_locs = corners;
+            // Beside the workspace there is the backdrop, which has another colour.
+            self.show_masks = corners.map(|loc| loc.x >= 0. && loc.x + r <= view_width);
         }
     }
 
@@ -175,7 +207,21 @@ impl WorkAreaDecor {
 
     /// Whether there is an outline or corner masks to draw.
     pub fn has_elements(&self) -> bool {
-        self.show_outline || self.show_masks
+        self.show_outline || self.show_masks.contains(&true)
+    }
+
+    #[cfg(test)]
+    pub fn outline_rect(&self) -> Rectangle<f64, Logical> {
+        let width = Point::from((self.outline.width(), self.outline.width()));
+        let size = self.outline.inner_size() + width.upscale(2.).to_size();
+        Rectangle::new(self.outline_loc - width, size)
+    }
+
+    /// Where the corner masks are, from left to right and top to bottom; `None` for those that are
+    /// not drawn.
+    #[cfg(test)]
+    pub fn masks_drawn(&self) -> [Option<Point<f64, Logical>>; 4] {
+        std::array::from_fn(|idx| self.show_masks[idx].then_some(self.mask_locs[idx]))
     }
 
     pub fn render(
@@ -187,8 +233,9 @@ impl WorkAreaDecor {
             self.outline
                 .render(renderer, self.outline_loc, &mut |elem| push(elem.into()));
         }
-        if self.show_masks && BorderRenderElement::has_shader(renderer) {
-            for (mask, loc) in self.masks.iter().zip(self.mask_locs) {
+        if BorderRenderElement::has_shader(renderer) {
+            let masks = self.masks.iter().zip(self.mask_locs).zip(self.show_masks);
+            for ((mask, loc), _) in masks.filter(|(_, show)| *show) {
                 push(mask.clone().with_location(loc).into());
             }
         }

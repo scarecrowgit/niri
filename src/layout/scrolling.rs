@@ -2369,6 +2369,15 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         (self.column_x(self.columns.len()) - self.options.layout.gaps).max(0.)
     }
 
+    /// ashd: where the strip starts and ends as it is drawn now, with a gap on both sides, in
+    /// workspace pixels. `None` without columns.
+    pub fn drawn_ends(&self) -> Option<(f64, f64)> {
+        let gaps = self.options.layout.gaps;
+        let columns = self.columns_with_render_positions();
+        let ends = columns.map(|(col, pos)| (pos.x - gaps, pos.x + col.width() + gaps));
+        ends.reduce(|(left, right), (l, r)| (left.min(l), right.max(r)))
+    }
+
     /// ashd: parts the columns at the insert position `gap` and closes the other partings. Returns
     /// whether anything started to move.
     pub fn part_columns(&mut self, gap: Option<usize>) -> bool {
