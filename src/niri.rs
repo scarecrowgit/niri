@@ -4820,8 +4820,7 @@ impl Niri {
         let _span = tracy_client::span!("Niri::advance_animations");
 
         // ashd: over the scratchpad panel nothing parts, a drop there hides the window.
-        let pointer = self.seat.get_pointer().unwrap().current_location();
-        let captured = self.hides_dropped_windows_at(pointer);
+        let captured = self.interactive_move_hide_target().is_some();
         self.layout.set_interactive_move_captured(captured);
 
         self.layout.advance_animations();

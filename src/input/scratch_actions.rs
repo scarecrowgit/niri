@@ -26,6 +26,22 @@ impl Niri {
         pos: Point<f64, Logical>,
     ) -> Option<(Output, Rectangle<f64, Logical>)> {
         let (output, pos_within_output) = self.output_under(pos)?;
+        self.dropped_windows_target_on(output, pos_within_output)
+    }
+
+    /// The `hide-dropped-windows` surface that the interactively moved window is over: it is
+    /// hidden when it is released there. Goes by what drags it, which may be a finger while the
+    /// mouse pointer is somewhere else.
+    pub fn interactive_move_hide_target(&self) -> Option<(Output, Rectangle<f64, Logical>)> {
+        let (output, pos_within_output) = self.layout.interactive_move_position()?;
+        self.dropped_windows_target_on(output, pos_within_output)
+    }
+
+    fn dropped_windows_target_on(
+        &self,
+        output: &Output,
+        pos_within_output: Point<f64, Logical>,
+    ) -> Option<(Output, Rectangle<f64, Logical>)> {
         let layers = layer_map_for_output(output);
         let rect = [Layer::Overlay, Layer::Top].into_iter().find_map(|layer| {
             layers.layers_on(layer).find_map(|surface| {
@@ -49,12 +65,10 @@ impl Niri {
     /// with the insert-hint colour (the moved window itself is drawn under the top and
     /// overlay layers, so it cannot be seen there): releasing hides the window.
     pub fn update_drop_hint(&mut self, output: Option<&Output>) {
-        let pointer = self.seat.get_pointer().unwrap().current_location();
         let hint = self.config.borrow().layout.insert_hint;
         let target = (!hint.off)
-            .then(|| self.dropped_windows_target_at(pointer))
+            .then(|| self.interactive_move_hide_target())
             .flatten()
-            .filter(|(o, _)| self.layout.interactive_move_is_moving_above_output(o))
             .filter(|(o, _)| output.is_none_or(|out| out == o));
         match target {
             Some((o, rect)) => {

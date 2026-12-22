@@ -402,7 +402,8 @@ Hiding and showing:
 Dropping a window on the shell's scratchpad panel hides it too: a window released at the end of
 an interactive move (Mod+drag, title-bar drag, client move) over a top/overlay layer surface whose
 layer rules say `hide-dropped-windows true` is hidden like `hide-window` (the test is the surface's
-drawn geometry, so a sliding edge panel counts where it is drawn). ashd's NixOS module adds the
+drawn geometry, so a sliding edge panel counts where it is drawn). It goes by where the window is held
+(`Niri::interactive_move_hide_target`), by the mouse or by a finger, in the overview too. ashd's NixOS module adds the
 rule for `^ashd-scratchpad$`. While the moved window is over such a surface, the surface is tinted
 with the `insert-hint` colour (drawn above the overlay layer: the moved window itself is drawn
 under the top and overlay layers there) and the strip's own insert hint is not drawn; `insert-hint
@@ -2267,8 +2268,8 @@ apart, and the insert hint fills the room:
 - Over an insert position for a new column, the columns on each side move `COLUMN_PART` (150
   workspace px) away; at the ends of the strip there is only one side. Only the drawing moves, the
   insert positions stay where they were. Dropping into a column, a floating window, a canvas and a
-  drag outside the overview part nothing, and neither does a window over the scratchpad panel (a
-  drop there hides it).
+  drag outside the overview part nothing, and neither does a window held over the scratchpad panel,
+  by the mouse or by a finger (a drop there hides it).
 - From one gap to another the first one closes while the second one opens. All of it moves with the
   `window-movement` animation; `off` makes it immediate.
 - After a drop everything goes from where it was drawn to its new place, also when an emptied
@@ -2288,7 +2289,7 @@ sides at once.
 | `src/layout/monitor.rs` | `workspace_partings` and `workspace_moves`, which count in the ongoing animations; `workspaces_render_geo` adds the offsets; `insert_hint_between`; `insert_position` works with all workspaces off screen |
 | `src/layout/scrolling.rs` | `part_columns`; render positions, view rects and the insert hint area add the offsets |
 | `src/layout/mod.rs` | updates the partings in `advance_animations` |
-| `src/niri.rs` | tells the layout when the pointer is over the scratchpad panel |
+| `src/niri.rs` | tells the layout when the window is over the scratchpad panel |
 | `src/layout/tests/overview.rs`, `src/tests/ashd_overview.rs` | tests (`cargo test -p niri overview`) |
 
 ### Workspace labels

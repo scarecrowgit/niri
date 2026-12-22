@@ -196,6 +196,8 @@ impl TouchOverviewGrab {
     }
 
     fn on_ungrab(&mut self, state: &mut State) {
+        // ashd: released over the scratchpad panel, as in MoveGrab.
+        let hide = state.niri.interactive_move_hide_target().is_some();
         let layout = &mut state.niri.layout;
         // ashd: a release long after the last movement has no velocity.
         let taken_over = self.taken_over_at.get();
@@ -245,7 +247,12 @@ impl TouchOverviewGrab {
                 layout.workspace_switch_gesture_end_at(Some(false), release); // ashd: release
             }
             GestureState::InteractiveMove => {
-                layout.interactive_move_end(self.window.as_ref().unwrap());
+                let window = self.window.as_ref().unwrap();
+                layout.interactive_move_end(window);
+                // ashd
+                if hide {
+                    layout.hide_window(Some(window));
+                }
             }
         };
 

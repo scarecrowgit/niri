@@ -2,9 +2,11 @@
 
 use std::time::Duration;
 
-use client::ClientId;
+use client::{ClientId, LayerConfigureProps};
 use niri_config::{Action, Config};
 use smithay::backend::input::{InputEvent, InputTime, KeyState, Keycode, TouchSlot};
+use smithay::reexports::wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::Layer;
+use smithay::reexports::wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::Anchor;
 use smithay::utils::{Logical, Point};
 use wayland_client::protocol::wl_pointer;
 use wayland_client::protocol::wl_surface::WlSurface;
@@ -1115,12 +1117,17 @@ fn hand_down(f: &mut Fixture, t: u64, count: u32, first: (f64, f64)) {
 /// The overview, open, with a touchscreen: the active workspace 0 is empty, workspace 1 below
 /// has the window. Returns a point on the window.
 fn set_up_overview() -> (Fixture, ClientId, (f64, f64)) {
-    let (mut f, id, _) = set_up("strip");
+    let (mut f, id, on_window) = set_up_overview_with("");
+    assert_eq!(active_ws_idx(&mut f), 0);
+    (f, id, on_window)
+}
+
+fn set_up_overview_with(extra: &str) -> (Fixture, ClientId, (f64, f64)) {
+    let (mut f, id, _) = set_up_with("strip", extra);
     f.niri().seat.add_touch();
     f.niri().layout.move_to_workspace_down(false);
     f.niri().layout.open_overview();
     f.niri_complete_animations();
-    assert_eq!(active_ws_idx(&mut f), 0);
     let on_window = (0..192)
         .flat_map(|x| (0..108).map(move |y| (f64::from(x) * 10. + 5., f64::from(y) * 10. + 5.)))
         .find(|pos| f.niri().window_under((*pos).into()).is_some())
@@ -1386,6 +1393,100 @@ fn touch_window_drag_in_the_overview_goes_on_when_the_highlight_changes() {
     let action = Action::SetOverviewHighlight(Some(vec![]));
     f.niri_state().do_action(action, false, InputTime::now());
     assert!(touch_drags_window(&mut f));
+}
+
+/// [`set_up_overview`] with a hidden workspace and, along the right edge, a panel that hides the
+/// windows dropped on it, like the scratchpad of the shell. Also returns a point on the panel.
+fn set_up_overview_and_scratchpad() -> (Fixture, ClientId, (f64, f64), (f64, f64)) {
+    let config = r#"
+        workspace "scratch" { hidden; }
+        layer-rule {
+            match namespace="^scratchpad$"
+            hide-dropped-windows true
+        }
+    "#;
+    let (mut f, id, on_window) = set_up_overview_with(config);
+    let layer = f.client(id).create_layer(None, Layer::Top, "scratchpad");
+    let surface = layer.surface.clone();
+    layer.set_configure_props(LayerConfigureProps {
+        anchor: Some(Anchor::Right | Anchor::Top | Anchor::Bottom),
+        size: Some((200, 0)),
+        ..Default::default()
+    });
+    layer.commit();
+    f.roundtrip(id);
+    let layer = f.client(id).layer(&surface);
+    layer.attach_new_buffer();
+    layer.set_size(200, 1080);
+    layer.ack_last_and_commit();
+    f.double_roundtrip(id);
+    (f, id, on_window, (1800., 540.))
+}
+
+/// The finger holds the window, drags it to `to` and stays there until everything is in place.
+fn touch_drag_to(f: &mut Fixture, on_window: (f64, f64), to: (f64, f64)) {
+    finger_down(f, 1, 0, on_window);
+    hand_move(f, 520, 1, on_window, (0., 1.));
+    assert!(touch_drags_window(f));
+    let by = (to.0 - on_window.0, to.1 - on_window.1);
+    hand_move(f, 540, 1, on_window, by);
+    hand_move(f, 560, 1, on_window, by);
+    f.niri().advance_animations();
+    f.niri_complete_animations();
+    f.niri().update_render_elements(None);
+}
+
+/// Whether the workspaces of the first output have parted for the dragged window.
+fn have_workspaces_parted(f: &mut Fixture) -> bool {
+    let output = f.niri_output(1);
+    let mon = f.niri().layout.monitor_for_output(&output).unwrap();
+    let workspaces = mon.workspaces_with_render_geo_cull(false);
+    let tops: Vec<f64> = workspaces.map(|(_, geo)| geo.loc.y).collect();
+    let distances: Vec<f64> = tops.windows(2).map(|tops| tops[1] - tops[0]).collect();
+    distances.iter().any(|x| (x - distances[0]).abs() > 10.)
+        || (distances[0] - tops[1] + tops[0]).abs() > 10.
+}
+
+fn is_window_hidden(f: &mut Fixture) -> bool {
+    let mut workspaces = f.niri().layout.workspaces();
+    let (_, _, ws) = workspaces.find(|(_, _, ws)| ws.has_windows()).unwrap();
+    ws.is_hidden()
+}
+
+#[test]
+fn touch_window_drag_in_the_overview_to_the_scratchpad_hides_it() {
+    let (mut f, id, on_window, on_panel) = set_up_overview_and_scratchpad();
+    // The mouse is somewhere else.
+    move_pointer(&mut f, id, (400., 540.));
+    touch_drag_to(&mut f, on_window, on_panel);
+    // The panel shows that it takes the window, and nothing makes room for it.
+    assert!(f.niri().drop_hint.is_some());
+    assert!(!have_workspaces_parted(&mut f));
+
+    hand_up(&mut f, 700, 1);
+    f.niri_complete_animations();
+    assert!(is_window_hidden(&mut f));
+    assert!(f.niri().layout.is_overview_open());
+    f.niri().update_render_elements(None);
+    assert!(f.niri().drop_hint.is_none());
+}
+
+#[test]
+fn touch_window_drag_in_the_overview_ignores_a_mouse_over_the_scratchpad() {
+    let (mut f, id, on_window, on_panel) = set_up_overview_and_scratchpad();
+    move_pointer(&mut f, id, on_panel);
+    // The gap between the first two workspaces.
+    let output = f.niri_output(1);
+    let mon = f.niri().layout.monitor_for_output(&output).unwrap();
+    let (_, second) = mon.workspaces_with_render_geo().nth(1).unwrap();
+    let gap = (960., second.loc.y - 10.);
+    touch_drag_to(&mut f, on_window, gap);
+    assert!(f.niri().drop_hint.is_none());
+    assert!(have_workspaces_parted(&mut f));
+
+    hand_up(&mut f, 700, 1);
+    f.niri_complete_animations();
+    assert!(!is_window_hidden(&mut f));
 }
 
 /// Short vertical four-finger swipes that end soon after their direction was decided (16 units):

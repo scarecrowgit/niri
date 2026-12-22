@@ -25,7 +25,7 @@ use smithay::backend::renderer::element::utils::{
 use smithay::backend::renderer::element::Kind;
 use smithay::backend::renderer::Color32F;
 use smithay::output::Output;
-use smithay::utils::{Point, Rectangle, Size};
+use smithay::utils::{Logical, Point, Rectangle, Size};
 
 use super::canvas::AnimatedZoom;
 use super::monitor::{
@@ -715,6 +715,12 @@ impl<W: LayoutElement> Layout<W> {
         for mon in self.monitors_mut() {
             mon.overview_target_zoom.advance();
         }
+    }
+
+    /// Where the interactively moved window is held: an output and the position on it.
+    pub fn interactive_move_position(&self) -> Option<(&Output, Point<f64, Logical>)> {
+        let move_ = self.interactive_move.as_ref()?.moving()?;
+        Some((&move_.output, move_.pointer_pos_within_output))
     }
 
     /// Tells whether an interactively moved window is over something that takes it instead of the
