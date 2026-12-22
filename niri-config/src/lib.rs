@@ -2411,6 +2411,22 @@ mod tests {
                         a: 0.3137255,
                     },
                 },
+                workspace_label: WorkspaceLabel {
+                    off: true,
+                    font: "sans",
+                    active_color: Color {
+                        r: 0.85490197,
+                        g: 0.84313726,
+                        b: 0.8117647,
+                        a: 1.0,
+                    },
+                    inactive_color: Color {
+                        r: 0.5882353,
+                        g: 0.5764706,
+                        b: 0.54509807,
+                        a: 1.0,
+                    },
+                },
             },
             environment: Environment(
                 [
@@ -3258,6 +3274,86 @@ mod tests {
         }
 
         output
+    }
+
+    #[test]
+    fn overview_workspace_label_is_off_by_default() {
+        for text in ["", "overview { zoom 0.4; }"] {
+            let label = Config::parse_mem(text).unwrap().overview.workspace_label;
+            assert!(label.off);
+            assert_eq!(label, WorkspaceLabel::default());
+        }
+    }
+
+    #[test]
+    fn parse_overview_workspace_label() {
+        let parse = |text| Config::parse_mem(text).unwrap().overview.workspace_label;
+
+        // The block alone turns the labels on.
+        let label = parse("overview { workspace-label; }");
+        assert_eq!(
+            label,
+            WorkspaceLabel {
+                off: false,
+                ..Default::default()
+            }
+        );
+
+        let label = parse(
+            r##"
+            overview {
+                workspace-label {
+                    font "JetBrains Mono"
+                    active-color "#ff0000"
+                    inactive-color "#00ff0080"
+                }
+            }
+            "##,
+        );
+        assert_eq!(
+            label,
+            WorkspaceLabel {
+                off: false,
+                font: String::from("JetBrains Mono"),
+                active_color: Color::from_rgba8_unpremul(0xff, 0, 0, 0xff),
+                inactive_color: Color::from_rgba8_unpremul(0, 0xff, 0, 0x80),
+            }
+        );
+
+        assert!(parse("overview { workspace-label { off; }; }").off);
+    }
+
+    #[test]
+    fn overview_workspace_label_merges() {
+        // As with an include: what the first file sets stays, unless a later one says otherwise.
+        let config = Config::parse_mem(
+            r##"
+            overview {
+                workspace-label { off; font "A"; active-color "#ff0000"; }
+            }
+            "##,
+        );
+        let mut overview = config.unwrap().overview;
+        overview.merge_with(&OverviewPart {
+            zoom: None,
+            backdrop_color: None,
+            workspace_shadow: None,
+            workspace_label: Some(WorkspaceLabelPart {
+                font: Some(String::from("B")),
+                ..Default::default()
+            }),
+        });
+        let label = overview.workspace_label;
+        assert!(!label.off);
+        assert_eq!(label.font, "B");
+        assert_eq!(
+            label.active_color,
+            Color::from_rgba8_unpremul(0xff, 0, 0, 0xff)
+        );
+        assert_eq!(
+            label.inactive_color,
+            WorkspaceLabel::default().inactive_color
+        );
     }
 
     #[test]

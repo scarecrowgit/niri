@@ -5205,6 +5205,9 @@ impl Niri {
             }
         }
 
+        // ashd: behind the workspaces and their windows, but not in the shadows.
+        mon.render_workspace_labels(ctx.renderer, &mut |elem| push(elem.into()));
+
         mon.render_workspace_shadows(ctx.renderer, &mut |elem| push(elem.into()));
 
         // Then the backdrop.

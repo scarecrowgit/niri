@@ -2194,3 +2194,50 @@ dragged) may still jump as upstream.
 | `src/layout/mod.rs` | updates the partings in `advance_animations`; animates the workspace that a drop adds |
 | `src/niri.rs` | tells the layout when the pointer is over the scratchpad panel |
 | `src/layout/tests/overview.rs`, `src/tests/ashd_overview.rs` | tests (`cargo test -p niri overview`) |
+
+### Workspace labels
+
+```kdl
+overview {
+    workspace-label {
+        // off
+        font "JetBrains Mono"
+        active-color "#DAD7CF"
+        inactive-color "#96938B"
+    }
+}
+```
+
+Off by default; the block turns the labels on, unless it says `off`. The colours above are the
+defaults, the default font is `sans`. A size in `font` is ignored. Like the rest of `overview` it is
+global, merges over includes and applies at once on a config reload.
+
+Every workspace gets a label in the gap above it, at its left edge: number, name and count of
+windows (`02  code  ·  4`, `05  ·  1`, `06  ·  empty`).
+
+- The number is the one that `focus-workspace N` takes, so hidden workspaces do not count and have no
+  label. The workspace of a fullscreen window (`fullscreen-workspaces`) has no number; its label is
+  `fullscreen`.
+- Tiled and floating windows count. A dragged window counts again when it is dropped.
+- The text is 13 logical px high at any zoom. The label follows its workspace, fades with the progress
+  of opening and closing, and fades out while the gap that it is in opens under a dragged window.
+- A text wider than the workspace ends in an ellipsis. It is cut for the width at the zoom that the
+  overview is going to, and cropped to the workspace until it gets there, so the text is not
+  rasterized again while the zoom changes.
+- If the gap (0.1 of the workspace height) is lower than the text, on a very small output or with a
+  small `overview.zoom`, there are no labels.
+- Labels are behind the workspaces, the insert hint and the dragged window, and above the workspace
+  shadows and the backdrop. They take no input: a click there is a click on the backdrop.
+
+The rasterized text is kept per workspace in the cache of the canvas title labels (at most 6
+textures). A label that changes redraws its output, whatever caused it: setting a workspace name, for
+example, does not redraw anything by itself.
+
+| File | Change |
+| --- | --- |
+| `niri-config/src/misc.rs`, `niri-config/src/lib.rs` | `WorkspaceLabel`, `WorkspaceLabelPart`; `Overview` is no longer `Copy`; tests |
+| `src/layout/overview_ext.rs` | `label_text`, `OverviewLabel`; `Monitor`: `update_labels`, `render_workspace_labels` |
+| `src/layout/title_bar.rs` | `LabelTextures` split off from `TitleBar::label_element`; a label without a background has no padding |
+| `src/layout/workspace.rs`, `src/layout/monitor.rs`, `src/layout/mod.rs` | `overview_label` field; a render element for the labels; the texts are updated in `advance_animations` |
+| `src/niri.rs` | draws the labels between the workspaces and their shadows |
+| `src/layout/tests/overview.rs`, `src/tests/ashd_overview.rs` | tests (`cargo test -p niri label`) |

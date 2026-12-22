@@ -746,7 +746,7 @@ impl Options {
             layout: config.layout.clone(),
             animations: config.animations.clone(),
             gestures: config.gestures,
-            overview: config.overview,
+            overview: config.overview.clone(),
             blur: config.blur,
             disable_resize_throttling: config.debug.disable_resize_throttling,
             disable_transactions: config.debug.disable_transactions,
@@ -2909,6 +2909,7 @@ impl<W: LayoutElement> Layout<W> {
         // ashd: after the monitors cleaned up their workspaces.
         self.advance_overview_zoom();
         self.update_partings();
+        self.update_overview_labels();
     }
 
     pub fn are_animations_ongoing(&self, output: Option<&Output>) -> bool {

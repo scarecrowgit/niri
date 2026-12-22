@@ -10,7 +10,8 @@
 //!
 //! The same struct also draws the *canvas title label* of the tile: below a configurable canvas
 //! zoom, a small label with the window title at a constant on-screen size, above the tile's
-//! top-left corner (see [`TitleBar::label_element`]).
+//! top-left corner (see [`TitleBar::label_element`]). Its text rendering and cache
+//! ([`LabelTextures`]) also serve the workspace labels in the overview.
 
 use std::cell::{Cell, RefCell};
 
@@ -72,12 +73,10 @@ pub struct TitleBar {
 
     text: RefCell<TextCache>,
     /// Canvas title label textures.
-    labels: RefCell<LabelCache<TextureBuffer<GlesTexture>>>,
-    /// Number of label rasterizations (for tests and debugging).
-    label_renders: Cell<u64>,
+    labels: LabelTextures,
 }
 
-/// Canvas title label textures kept per tile (width buckets × focus colours).
+/// Label textures kept per tile (width buckets × focus colours) or workspace.
 const LABEL_CACHE_SIZE: usize = 6;
 /// Narrowest on-screen tile (logical px) that still gets a label.
 const LABEL_MIN_WIDTH: f64 = 24.;
@@ -91,13 +90,14 @@ const LABEL_PAD_X: f64 = 6.;
 const LABEL_PAD_Y: f64 = 2.;
 pub const LABEL_GAP: f64 = 4.;
 
-/// Look of a canvas title label.
+/// Look of a label.
 #[derive(Debug, Clone, Copy)]
 pub struct LabelStyle {
     /// Text size in logical px.
     pub size: f64,
     pub text_color: Color,
-    pub background_color: Color,
+    /// `None`: only the text, without a padding around it.
+    pub background_color: Option<Color>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -106,16 +106,23 @@ struct LabelKey {
     font: String,
     size: f64,
     text_color: Color,
-    background_color: Color,
+    background_color: Option<Color>,
     /// Largest texture width, physical px.
-    bucket: i32,
+    max_width: i32,
     scale: f64,
 }
 
 impl LabelKey {
     /// Whether this is the key for these parameters (no allocations).
-    fn matches(&self, text: &str, font: &str, style: LabelStyle, bucket: i32, scale: f64) -> bool {
-        self.bucket == bucket
+    fn matches(
+        &self,
+        text: &str,
+        font: &str,
+        style: LabelStyle,
+        max_width: i32,
+        scale: f64,
+    ) -> bool {
+        self.max_width == max_width
             && self.scale == scale
             && self.size == style.size
             && self.text_color == style.text_color
@@ -182,6 +189,48 @@ impl<T: Clone> LabelCache<T> {
     }
 }
 
+/// The rasterized labels of one tile or workspace.
+#[derive(Debug, Default)]
+pub struct LabelTextures {
+    cache: RefCell<LabelCache<TextureBuffer<GlesTexture>>>,
+    /// Number of rasterizations (for tests and debugging).
+    renders: Cell<u64>,
+}
+
+impl LabelTextures {
+    /// The label with this text, at most `max_width` physical px wide (a longer text gets an
+    /// ellipsis). Rasterized unless it is cached. `None` if that fails.
+    pub fn get(
+        &self,
+        renderer: &mut GlesRenderer,
+        text: &str,
+        font: &str,
+        style: LabelStyle,
+        max_width: i32,
+        scale: f64,
+    ) -> Option<TextureBuffer<GlesTexture>> {
+        let matches = |key: &LabelKey| key.matches(text, font, style, max_width, scale);
+        let make_key = || LabelKey {
+            text: text.replace('\n', " "),
+            font: font.to_owned(),
+            size: style.size,
+            text_color: style.text_color,
+            background_color: style.background_color,
+            max_width,
+            scale,
+        };
+        let (texture, rendered) = self.cache.borrow_mut().get(matches, make_key, |key| {
+            render_label(renderer, key)
+                .map_err(|err| trace!("error rendering label: {err:?}"))
+                .ok()
+        });
+        if rendered {
+            self.renders.set(self.renders.get() + 1);
+        }
+        texture
+    }
+}
+
 #[derive(Debug, Default)]
 struct TextCache {
     key: Option<TextKey>,
@@ -221,8 +270,7 @@ impl TitleBar {
             rounded_background: BorderRenderElement::default(),
             line: SolidColorBuffer::default(),
             text: RefCell::default(),
-            labels: RefCell::default(),
-            label_renders: Cell::new(0),
+            labels: LabelTextures::default(),
         };
         rv.update_config(config, rule, scale, None);
         rv
@@ -497,25 +545,9 @@ impl TitleBar {
         let bucket = label_bucket(max_width * scale)?;
 
         let font = &self.config.font;
-        let matches = |key: &LabelKey| key.matches(text, font, style, bucket, scale);
-        let make_key = || LabelKey {
-            text: text.replace('\n', " "),
-            font: font.clone(),
-            size: style.size,
-            text_color: style.text_color,
-            background_color: style.background_color,
-            bucket,
-            scale,
-        };
-        let (texture, rendered) = self.labels.borrow_mut().get(matches, make_key, |key| {
-            render_label(renderer, key)
-                .map_err(|err| trace!("error rendering canvas title label: {err:?}"))
-                .ok()
-        });
-        if rendered {
-            self.label_renders.set(self.label_renders.get() + 1);
-        }
-        let texture = texture?;
+        let texture = self
+            .labels
+            .get(renderer, text, font, style, bucket, scale)?;
 
         let size = texture.logical_size();
         let loc = tile_top_left - Point::from((0., LABEL_GAP + size.h));
@@ -533,7 +565,7 @@ impl TitleBar {
 
     /// How many canvas title labels this strip has rasterized.
     pub fn label_renders(&self) -> u64 {
-        self.label_renders.get()
+        self.labels.renders.get()
     }
 
     #[cfg(test)]
@@ -631,8 +663,8 @@ fn render_text(
     Ok(buffer)
 }
 
-/// Renders a canvas title label: the text on the strip background, padded, ellipsized so that
-/// the whole label is at most `key.bucket` physical px wide.
+/// Renders a label: the text, padded if it has a background, ellipsized so that the whole label is
+/// at most `key.max_width` physical px wide.
 fn render_label(
     renderer: &mut GlesRenderer,
     key: &LabelKey,
@@ -642,9 +674,13 @@ fn render_label(
     let mut font = FontDescription::from_string(&key.font);
     font.set_absolute_size((key.size * key.scale * f64::from(pango::SCALE)).round());
 
-    let pad_x = (LABEL_PAD_X * key.scale).round() as i32;
-    let pad_y = (LABEL_PAD_Y * key.scale).round() as i32;
-    let max_text_w = key.bucket - 2 * pad_x;
+    let (pad_x, pad_y) = match key.background_color {
+        Some(_) => (LABEL_PAD_X, LABEL_PAD_Y),
+        None => (0., 0.),
+    };
+    let pad_x = (pad_x * key.scale).round() as i32;
+    let pad_y = (pad_y * key.scale).round() as i32;
+    let max_text_w = key.max_width - 2 * pad_x;
     ensure!(max_text_w > 0);
 
     // Measure on a scratch surface, then draw at the exact size.
@@ -664,8 +700,10 @@ fn render_label(
     let height = (text_h + 2 * pad_y).clamp(1, MAX_TEXTURE_SIZE);
     let surface = ImageSurface::create(cairo::Format::ARgb32, width, height)?;
     let cr = cairo::Context::new(&surface)?;
-    set_source(&cr, key.background_color);
-    cr.paint()?;
+    if let Some(color) = key.background_color {
+        set_source(&cr, color);
+        cr.paint()?;
+    }
     pangocairo::functions::update_layout(&cr, &layout);
     cr.move_to(f64::from(pad_x), f64::from(pad_y));
     set_source(&cr, key.text_color);
@@ -717,7 +755,7 @@ mod label_tests {
         LabelStyle {
             size: 12.,
             text_color: Color::from_rgba8_unpremul(255, 255, 255, 255),
-            background_color: Color::from_rgba8_unpremul(0, 0, 0, 255),
+            background_color: Some(Color::from_rgba8_unpremul(0, 0, 0, 255)),
         }
     }
 
@@ -734,7 +772,7 @@ mod label_tests {
                 size: style.size,
                 text_color: style.text_color,
                 background_color: style.background_color,
-                bucket,
+                max_width: bucket,
                 scale: 1.,
             },
             |_| Some(()),

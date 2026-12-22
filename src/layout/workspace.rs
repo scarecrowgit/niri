@@ -22,6 +22,7 @@ use super::canvas::WorkspaceCanvas;
 use super::canvas_grid::CanvasDecorRenderElement; // ashd
 use super::floating::{FloatingSpace, FloatingSpaceRenderElement};
 use super::fullscreen_ws::FullscreenSlot; // ashd
+use super::overview_ext::OverviewLabel; // ashd
 use super::scrolling::{
     Column, ColumnWidth, ScrollDirection, ScrollingSpace, ScrollingSpaceRenderElement,
 };
@@ -138,6 +139,9 @@ pub struct Workspace<W: LayoutElement> {
 
     /// ashd: set on a workspace created for one fullscreen window (`fullscreen-workspaces`).
     pub(super) fullscreen_slot: Option<FullscreenSlot<W::Id>>,
+
+    /// ashd: the label above it in the overview.
+    pub(super) overview_label: OverviewLabel,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -313,6 +317,7 @@ impl<W: LayoutElement> Workspace<W> {
             options,
             hidden: config.as_ref().is_some_and(|c| c.hidden), // ashd
             fullscreen_slot: None,                             // ashd
+            overview_label: OverviewLabel::default(),          // ashd
             name: config.map(|c| c.name.0),
             layout_config,
             id: WorkspaceId::next(),
@@ -381,6 +386,7 @@ impl<W: LayoutElement> Workspace<W> {
             options,
             hidden: config.as_ref().is_some_and(|c| c.hidden), // ashd
             fullscreen_slot: None,                             // ashd
+            overview_label: OverviewLabel::default(),          // ashd
             name: config.map(|c| c.name.0),
             layout_config,
             id: WorkspaceId::next(),

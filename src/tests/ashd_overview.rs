@@ -1,14 +1,24 @@
 //! ashd: the overview together with the rest of niri.
 
-use niri_config::Config;
+use std::time::Duration;
+
+use niri_config::{Action, Config};
+use smithay::backend::allocator::Fourcc;
+use smithay::backend::input::InputTime;
+use smithay::backend::renderer::element::{Element as _, Id};
+use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::desktop::Window;
 use smithay::output::Output;
+use smithay::utils::{Physical, Point, Rectangle, Scale, Size, Transform};
 use wayland_client::protocol::wl_surface::WlSurface;
 
 use super::client::ClientId;
 use super::*;
-use crate::niri::{Niri, RedrawState};
+use crate::layout::Layout;
+use crate::niri::{Niri, RedrawState, State};
 use crate::protocols::ext_workspace::ExtWorkspaceHandler as _;
+use crate::render_helpers::{render_to_vec, RenderCtx, RenderTarget};
+use crate::window::Mapped;
 
 fn is_redraw_queued(niri: &mut Niri, output: &Output) -> bool {
     let state = niri.output_state.get_mut(output).unwrap();
@@ -220,4 +230,350 @@ fn parting_redraws_and_closes_when_the_client_closes_the_dragged_window() {
             assert!(second_output_parting(&mut f) < 2.);
         }
     }
+}
+
+const LABELS: &str = "overview { workspace-label; }";
+
+/// A fixture that can render, with these workspaces and an empty one after them.
+fn set_up_labels(config: &str, names: &[&str], size: (u16, u16)) -> Fixture {
+    let workspaces: String = names
+        .iter()
+        .map(|name| format!("workspace {name:?}\n"))
+        .collect();
+    let config = Config::parse_mem(&format!("{config}\n{workspaces}")).unwrap();
+    let mut f = Fixture::with_config(config);
+    f.niri_state().backend.headless().add_renderer().unwrap();
+    f.add_output(1, size);
+    f
+}
+
+/// Shows the overview opened up to `progress` by a gesture.
+fn open_overview_to(f: &mut Fixture, progress: f64) {
+    let output = f.niri_output(1);
+    let layout = &mut f.niri().layout;
+    let progress_now = |layout: &Layout<Mapped>| {
+        let mon = layout.monitor_for_output(&output).unwrap();
+        mon.overview_progress_value()
+    };
+    if progress_now(layout).is_none() {
+        layout.overview_gesture_begin();
+    }
+    let delta = (progress - progress_now(layout).unwrap()) * 300.;
+    layout.overview_gesture_update(delta, Duration::ZERO);
+    let now = progress_now(layout).unwrap();
+    assert!((now - progress).abs() < 1e-6, "{now} instead of {progress}");
+    f.niri().advance_animations();
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct Label {
+    id: Id,
+    /// In physical pixels.
+    geo: Rectangle<f64, Physical>,
+    alpha: f32,
+}
+
+/// The labels that the first output draws, from top to bottom.
+fn labels(f: &mut Fixture) -> Vec<Label> {
+    let output = f.niri_output(1);
+    let scale = Scale::from(output.current_scale().fractional_scale());
+    let State { backend, niri, .. } = f.niri_state();
+    let mon = niri.layout.monitor_for_output(&output).unwrap();
+    let mut labels = Vec::new();
+    let render = |renderer: &mut GlesRenderer| {
+        mon.render_workspace_labels(renderer, &mut |elem| {
+            labels.push(Label {
+                id: elem.id().clone(),
+                geo: elem.geometry(scale).to_f64(),
+                alpha: elem.alpha(),
+            });
+        });
+    };
+    backend.headless().with_primary_renderer(render).unwrap();
+    labels
+}
+
+/// Where the workspaces of the first output are, in physical pixels.
+fn workspaces(f: &mut Fixture) -> Vec<Rectangle<f64, Physical>> {
+    let output = f.niri_output(1);
+    let scale = output.current_scale().fractional_scale();
+    let mon = f.niri().layout.monitor_for_output(&output).unwrap();
+    let workspaces = mon.workspaces_with_render_geo_cull(false);
+    workspaces
+        .map(|(_, geo)| geo.to_physical_precise_round(scale))
+        .collect()
+}
+
+/// Checks that every label is in the gap above its workspace, at the left edge.
+#[track_caller]
+fn assert_in_gaps(labels: &[Label], workspaces: &[Rectangle<f64, Physical>]) {
+    let gap = workspaces[1].loc.y - workspaces[0].loc.y - workspaces[0].size.h;
+    for (label, ws) in std::iter::zip(labels, workspaces) {
+        let (geo, bottom) = (label.geo, label.geo.loc.y + label.geo.size.h);
+        assert_eq!(geo.loc.x, ws.loc.x);
+        assert!(geo.size.w > 0. && geo.size.w <= ws.size.w);
+        assert!(bottom <= ws.loc.y, "{geo:?} covers {ws:?}");
+        assert!(ws.loc.y - gap <= geo.loc.y, "{geo:?} above the gap {gap}");
+    }
+}
+
+#[test]
+fn egl_overview_labels_are_in_the_gaps_at_any_zoom() {
+    for (size, scale) in [
+        ((1920, 1080), 1.),
+        ((2256, 1504), 1.5),
+        ((1280, 720), 1.),
+        ((3840, 2160), 1.75),
+    ] {
+        let config = format!("{LABELS}\noutput \"headless-1\" {{ scale {scale}; }}");
+        let mut f = set_up_labels(&config, &["one", "two"], size);
+        assert_eq!(labels(&mut f), []);
+
+        open_overview_to(&mut f, 1.);
+        let open = labels(&mut f);
+        // The third workspace starts right below the screen, its label is still in sight.
+        assert_eq!(open.len(), 3, "{size:?}");
+        assert!(open.iter().all(|label| label.alpha == 1.));
+        assert_in_gaps(&open, &workspaces(&mut f));
+        // The first workspace is the active one, so its label has to be in sight.
+        assert!(open[0].geo.loc.y >= 0.);
+
+        // They keep their size and get transparent on the way.
+        open_overview_to(&mut f, 0.5);
+        let half = labels(&mut f);
+        assert_in_gaps(&half, &workspaces(&mut f));
+        assert_eq!(half[0].geo.size, open[0].geo.size);
+        assert_eq!(half[0].id, open[0].id);
+        assert!((half[0].alpha - 0.5).abs() < 0.001);
+    }
+}
+
+#[test]
+fn egl_overview_labels_that_do_not_fit_in_the_gap_are_not_drawn() {
+    // The gaps are about 11 px high.
+    let mut f = set_up_labels(LABELS, &["one", "two"], (640, 360));
+    open_overview_to(&mut f, 1.);
+    assert_eq!(labels(&mut f), []);
+}
+
+#[test]
+fn egl_overview_labels_are_cut_at_the_width_of_the_workspace() {
+    let long = "a very long name ".repeat(40);
+    let mut f = set_up_labels(LABELS, &[&long], (1920, 1080));
+    open_overview_to(&mut f, 1.);
+    let label = labels(&mut f).remove(0);
+    let ws = workspaces(&mut f)[0];
+    assert!(label.geo.size.w <= ws.size.w);
+    // It uses the room there is.
+    assert!(label.geo.size.w > ws.size.w * 0.95);
+
+    // Opening the overview does not draw the text again on every frame.
+    for step in 1..=20 {
+        open_overview_to(&mut f, f64::from(step) / 20.);
+        assert_eq!(labels(&mut f)[0].id, label.id);
+        assert_in_gaps(&labels(&mut f), &workspaces(&mut f));
+    }
+
+    // Nor does a new zoom. The text is cut where the workspace ends until it has its new width.
+    let mut f = set_up_labels(LABELS, &[&long, "two"], (1920, 1080));
+    open_overview_to(&mut f, 1.);
+    let small = workspaces(&mut f)[0].size.w;
+    let config = format!("{LABELS}\nworkspace {long:?}");
+    let config = Config::parse_mem(&config).unwrap();
+    f.niri_state().reload_config(Ok(config));
+    f.niri().advance_animations();
+    let growing = labels(&mut f).remove(0);
+    assert!(growing.geo.size.w < small * 1.1, "{growing:?}");
+    assert_in_gaps(&labels(&mut f), &workspaces(&mut f));
+    f.niri_complete_animations();
+    let grown = labels(&mut f).remove(0);
+    assert!(grown.geo.size.w > small * 1.4, "{grown:?}");
+    assert_eq!(grown.id, growing.id);
+}
+
+#[test]
+fn egl_overview_labels_have_the_colors_from_the_config() {
+    let config = |active, inactive| {
+        format!(
+            r##"overview {{
+                workspace-label {{
+                    active-color "{active}"
+                    inactive-color "{inactive}"
+                }}
+            }}"##
+        )
+    };
+    let names = ["one", "two"];
+    let red_active = config("#ff0000", "#00ff00");
+    let mut f = set_up_labels(&red_active, &names, (1920, 1080));
+    open_overview_to(&mut f, 1.);
+
+    /// Sums of red and green in what is drawn of the labels, one by one.
+    fn colors(f: &mut Fixture) -> Vec<[u64; 2]> {
+        let output = f.niri_output(1);
+        let State { backend, niri, .. } = f.niri_state();
+        let mon = niri.layout.monitor_for_output(&output).unwrap();
+        let render = |renderer: &mut GlesRenderer| {
+            let mut elems = Vec::new();
+            mon.render_workspace_labels(renderer, &mut |elem| elems.push(elem));
+            let sums = elems.iter().map(|elem| {
+                let pixels = render_to_vec(
+                    renderer,
+                    Size::from((1920, 1080)),
+                    Scale::from(1.),
+                    Transform::Normal,
+                    Fourcc::Abgr8888,
+                    std::iter::once(elem),
+                );
+                let mut sums = [0, 0];
+                for pixel in pixels.unwrap().chunks_exact(4) {
+                    sums[0] += u64::from(pixel[0]);
+                    sums[1] += u64::from(pixel[1]);
+                }
+                sums
+            });
+            sums.collect()
+        };
+        backend.headless().with_primary_renderer(render).unwrap()
+    }
+    let is_red = |[red, green]: [u64; 2]| {
+        assert!(red + green > 0);
+        green == 0
+    };
+
+    let drawn = colors(&mut f);
+    assert!(is_red(drawn[0]) && !is_red(drawn[1]), "{drawn:?}");
+
+    f.niri().layout.switch_workspace(1);
+    f.niri_complete_animations();
+    let drawn = colors(&mut f);
+    assert!(!is_red(drawn[0]) && is_red(drawn[1]), "{drawn:?}");
+
+    // A new config applies to the open overview.
+    let names = "workspace \"one\"\nworkspace \"two\"";
+    let red_inactive = format!("{}\n{names}", config("#00ff00", "#ff0000"));
+    let reload = |f: &mut Fixture, config: &str| {
+        let config = Config::parse_mem(config).unwrap();
+        f.niri_state().reload_config(Ok(config));
+        f.niri().advance_animations();
+    };
+    reload(&mut f, &red_inactive);
+    let drawn = colors(&mut f);
+    assert!(is_red(drawn[0]) && !is_red(drawn[1]), "{drawn:?}");
+
+    reload(&mut f, names);
+    assert_eq!(labels(&mut f), []);
+    reload(&mut f, &format!("{LABELS}\n{names}"));
+    assert!(!labels(&mut f).is_empty());
+}
+
+#[test]
+fn egl_overview_label_is_hidden_at_the_gap_under_a_dragged_window() {
+    let mut f = set_up_labels(LABELS, &["one", "two"], (1920, 1080));
+    let id = f.add_client();
+    let window = f.client(id).create_window();
+    let surface = window.surface.clone();
+    window.commit();
+    f.roundtrip(id);
+    let window = f.client(id).window(&surface);
+    window.attach_new_buffer();
+    window.set_size(400, 400);
+    window.ack_last_and_commit();
+    f.double_roundtrip(id);
+    f.niri().layout.open_overview();
+    f.niri_complete_animations();
+    assert_eq!(labels(&mut f).len(), 3);
+
+    let output = f.niri_output(1);
+    let ws = workspaces(&mut f)[1];
+    let gap = Point::from((960., ws.loc.y - 10.));
+    let layout = &mut f.niri().layout;
+    let window = layout.focus().unwrap().window.clone();
+    assert!(layout.interactive_move_begin(window.clone(), &output, gap));
+    layout.interactive_move_update(&window, (5000., 0.).into(), output.clone(), gap);
+    f.niri().advance_animations();
+    f.niri_complete_animations();
+    f.double_roundtrip(id);
+
+    // Only the first one is left, and it moved up with its workspace. The third one went down, off
+    // the screen.
+    let drawn = labels(&mut f);
+    let geos = workspaces(&mut f);
+    assert_eq!(drawn.len(), 1, "{drawn:?}");
+    assert!(drawn[0].geo.loc.y < geos[0].loc.y);
+    assert!(geos[0].loc.y - drawn[0].geo.loc.y < 40.);
+
+    // From front to back: the dragged window and the hint, the workspaces, the label, the
+    // backdrop.
+    f.niri().update_render_elements(None);
+    let State { backend, niri, .. } = f.niri_state();
+    let render = |renderer: &mut GlesRenderer| {
+        let mut front = Vec::new();
+        niri.layout.render_interactive_move_for_output(
+            RenderCtx {
+                renderer,
+                target: RenderTarget::Output,
+                xray: None,
+            },
+            &output,
+            &mut |elem| front.push(elem.id().clone()),
+        );
+        assert!(!front.is_empty());
+        let mon = niri.layout.monitor_for_output(&output).unwrap();
+        for (ws, _) in mon.workspaces_with_render_geo() {
+            front.push(ws.render_background().id().clone());
+        }
+
+        let ctx = RenderCtx {
+            renderer,
+            target: RenderTarget::Screencast,
+            xray: None,
+        };
+        let elements = niri.render_to_vec(ctx, &output, false);
+        let position = |id: &Id| elements.iter().position(|elem| elem.id() == id).unwrap();
+        let label = position(&drawn[0].id);
+        for id in &front {
+            assert!(position(id) < label);
+        }
+        assert!(label < elements.len() - 1);
+    };
+    backend.headless().with_primary_renderer(render).unwrap();
+
+    // Back when the window is dropped somewhere else.
+    let layout = &mut f.niri().layout;
+    let there = Point::from((960., 540.));
+    layout.interactive_move_update(&window, (0., 0.).into(), output, there);
+    layout.interactive_move_end(&window);
+    f.niri().advance_animations();
+    f.niri_complete_animations();
+    assert_eq!(labels(&mut f).len(), 3);
+}
+
+#[test]
+fn egl_overview_labels_take_no_input() {
+    let mut f = set_up_labels(LABELS, &["one", "two"], (1920, 1080));
+    open_overview_to(&mut f, 1.);
+    let geo = labels(&mut f)[1].geo;
+    let center = geo.loc + geo.size.downscale(2.).to_point();
+    let output = f.niri_output(1);
+    let mon = f.niri().layout.monitor_for_output(&output).unwrap();
+    assert!(mon.workspace_under(center.to_logical(1.)).is_none());
+}
+
+#[test]
+fn overview_label_redraws_when_a_workspace_gets_a_name() {
+    // Nothing else redraws the output for this.
+    let mut f = Fixture::with_config(Config::parse_mem(LABELS).unwrap());
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    f.niri().layout.open_overview();
+    f.niri_complete_animations();
+    f.double_roundtrip(id);
+
+    let output = f.niri_output(1);
+    let frames_before = frames(&mut f, &output);
+    let name = Action::SetWorkspaceName(String::from("code"));
+    f.niri_state().do_action(name, false, InputTime::now());
+    f.double_roundtrip(id);
+    assert!(frames(&mut f, &output) > frames_before);
 }

@@ -7,14 +7,30 @@
 //! While a window is dragged in the overview, the neighbours of the place where it would be
 //! dropped move apart ([`Partings`]): the workspaces around a gap where a new one would appear, or
 //! the columns around the insert position.
+//!
+//! In the gap above every workspace there may be a label with its number, name and window count
+//! (`overview { workspace-label {} }`, [`Monitor::render_workspace_labels`]).
 
+use smithay::backend::renderer::element::utils::{
+    Relocate, RelocateRenderElement, RescaleRenderElement,
+};
+use smithay::backend::renderer::element::Kind;
 use smithay::output::Output;
+use smithay::utils::{Point, Rectangle, Size};
 
 use super::canvas::AnimatedZoom;
-use super::monitor::{InsertPosition, InsertWorkspace, Monitor};
+use super::monitor::{
+    InsertPosition, InsertWorkspace, Monitor, MonitorInnerRenderElement, MonitorRenderElement,
+};
+use super::scratch::visual_ws_idx;
+use super::title_bar::{LabelStyle, LabelTextures, LABEL_GAP};
 use super::workspace::WorkspaceId;
 use super::{Layout, LayoutElement, MonitorSet};
 use crate::animation::{Animation, Clock, Curve};
+use crate::render_helpers::primary_gpu_texture::PrimaryGpuTextureRenderElement;
+use crate::render_helpers::renderer::NiriRenderer;
+use crate::render_helpers::texture::TextureRenderElement;
+use crate::utils::round_logical_in_physical;
 
 /// The overview does not zoom out further than this, unless the config asks for it.
 pub const ZOOM_FLOOR: f64 = 0.3;
@@ -30,6 +46,9 @@ pub const WS_PART: f64 = 0.2;
 /// in workspace pixels.
 pub const COLUMN_PART: f64 = 150.;
 
+/// Text size of the workspace labels on the screen, in logical pixels.
+const LABEL_SIZE: f64 = 13.;
+
 /// Zoom of the open overview at which `workspaces` rows and the `widest` strip (in screen widths)
 /// fit on the screen, between [`ZOOM_FLOOR`] and `max`.
 ///
@@ -38,6 +57,34 @@ pub fn fitted_zoom(workspaces: usize, widest: f64, max: f64) -> f64 {
     let rows = workspaces.clamp(2, 3) as f64;
     let zoom = f64::min(1. / (ROW_HEIGHT * rows), 1. / widest);
     zoom.clamp(ZOOM_FLOOR.min(max), max)
+}
+
+/// Text of the label of a workspace with this number, name and count of windows. The only shown
+/// workspaces without a number are those of fullscreen windows (`fullscreen-workspaces`).
+pub fn label_text(number: Option<usize>, name: Option<&str>, windows: usize) -> String {
+    let Some(number) = number else {
+        return String::from("fullscreen");
+    };
+    let name = name.map_or(String::new(), |name| format!("  {name}"));
+    let windows = match windows {
+        0 => String::from("empty"),
+        n => n.to_string(),
+    };
+    format!("{number:02}{name}  ·  {windows}")
+}
+
+/// The label of a workspace.
+#[derive(Debug, Default)]
+pub struct OverviewLabel {
+    text: String,
+    textures: LabelTextures,
+}
+
+impl OverviewLabel {
+    #[cfg(test)]
+    pub fn text(&self) -> &str {
+        &self.text
+    }
 }
 
 /// Neighbours in a row that move away from a gap between them.
@@ -210,6 +257,109 @@ impl<W: LayoutElement> Monitor<W> {
         }
     }
 
+    /// Updates the texts of the workspace labels, if they are on the screen.
+    fn update_labels(&mut self) {
+        if self.options.overview.workspace_label.off || self.overview_progress.is_none() {
+            return;
+        }
+
+        for idx in 0..self.workspaces.len() {
+            let ws = &self.workspaces[idx];
+            if ws.is_hidden() {
+                continue;
+            }
+            let number = visual_ws_idx(&self.workspaces, idx).map(|idx| idx + 1);
+            let text = label_text(number, ws.name().map(String::as_str), ws.windows().count());
+
+            let label = &mut self.workspaces[idx].overview_label;
+            if label.text != text {
+                label.text = text;
+                self.overview_needs_redraw = true;
+            }
+        }
+    }
+
+    /// Renders the labels of the workspaces, each in the gap above its workspace.
+    ///
+    /// A label fades out while the gap that it is in opens under a dragged window. If the gaps are
+    /// lower than the text, there are no labels.
+    pub fn render_workspace_labels<R: NiriRenderer>(
+        &self,
+        renderer: &mut R,
+        push: &mut dyn FnMut(MonitorRenderElement<R>),
+    ) {
+        let config = &self.options.overview.workspace_label;
+        let share = self.overview_share();
+        if config.off || share == 0. {
+            return;
+        }
+
+        let _span = tracy_client::span!("Monitor::render_workspace_labels");
+
+        let scale = self.scale().fractional_scale();
+        let view = Rectangle::from_size(self.view_size());
+        let gap = self.workspace_gap(self.overview_zoom());
+        // The text is cut for the width that the workspaces are going to have, so that it is not
+        // rasterized again on every frame while the zoom changes.
+        let max_width = self.workspace_size(self.overview_target_zoom.target).w;
+        let max_width = (max_width * scale).round() as i32;
+        let active_id = self.active_workspace_ref().id();
+
+        let workspaces = self.workspaces_with_render_geo_cull(false);
+        for (visual_idx, (ws, geo)) in workspaces.enumerate() {
+            let parting = self.workspace_partings.value_at(visual_idx).clamp(0., 1.);
+            let alpha = share * (1. - parting);
+            let room = Rectangle::new(
+                geo.loc - Point::from((0., gap)),
+                Size::from((geo.size.w, gap)),
+            );
+            if alpha == 0. || !room.overlaps(view) {
+                continue;
+            }
+
+            let text_color = if ws.id() == active_id {
+                config.active_color
+            } else {
+                config.inactive_color
+            };
+            let style = LabelStyle {
+                size: LABEL_SIZE,
+                text_color,
+                background_color: None,
+            };
+            let OverviewLabel { text, textures } = &ws.overview_label;
+            let renderer = renderer.as_gles_renderer();
+            let texture = textures.get(renderer, text, &config.font, style, max_width, scale);
+            let Some(texture) = texture else { continue };
+
+            let size = texture.logical_size();
+            if size.h > gap {
+                continue;
+            }
+            // Closer to the workspace in a low gap, to stay in it.
+            let margin = f64::min(LABEL_GAP, (gap - size.h) / 2.);
+            let margin = round_logical_in_physical(scale, margin);
+            let loc = geo.loc - Point::from((0., size.h + margin));
+            let loc = loc.to_physical_precise_round(scale).to_logical(scale);
+
+            // The workspace may still be on the way to its width.
+            let src = Rectangle::from_size(Size::from((size.w.min(geo.size.w), size.h)));
+            let elem = TextureRenderElement::from_texture_buffer(
+                texture,
+                loc,
+                alpha as f32,
+                Some(src),
+                None,
+                Kind::Unspecified,
+            );
+            let elem = MonitorInnerRenderElement::Label(PrimaryGpuTextureRenderElement(elem));
+            let elem = RescaleRenderElement::from_element(elem, Point::default(), 1.);
+            let elem =
+                RelocateRenderElement::from_element(elem, Point::default(), Relocate::Relative);
+            push(elem);
+        }
+    }
+
     /// How much of the way to the open overview is shown, from 0 to 1. What only the overview does
     /// to the workspaces is scaled by this, so that nothing is left of it on the normal screen.
     fn overview_share(&self) -> f64 {
@@ -372,9 +522,16 @@ impl<W: LayoutElement> Layout<W> {
         }
     }
 
-    /// Outputs where the overview zoom started to change, or workspaces or columns to part, since
-    /// the last call. What caused it may have happened on another output, so they need a redraw
-    /// for the change to show.
+    /// Updates the texts of the workspace labels on every monitor.
+    pub(super) fn update_overview_labels(&mut self) {
+        for mon in self.monitors_mut() {
+            mon.update_labels();
+        }
+    }
+
+    /// Outputs where the overview zoom started to change, or workspaces or columns to part, or
+    /// where a workspace label changed, since the last call. What caused it may have happened on
+    /// another output, so they need a redraw for the change to show.
     pub fn take_overview_redraws(&mut self) -> Vec<Output> {
         self.monitors_mut()
             .filter_map(|mon| {
@@ -408,5 +565,13 @@ mod tests {
         assert_eq!(z(2, 2.5), 0.4); // a strip 2.5 screens wide
         assert_eq!(z(2, 9.), 0.3); // the floor
         assert_eq!(fitted_zoom(2, 1., 0.2), 0.2); // a smaller configured zoom wins
+    }
+
+    #[test]
+    fn label_texts() {
+        assert_eq!(label_text(Some(2), Some("code"), 4), "02  code  ·  4");
+        assert_eq!(label_text(Some(5), None, 1), "05  ·  1");
+        assert_eq!(label_text(Some(6), None, 0), "06  ·  empty");
+        assert_eq!(label_text(None, None, 1), "fullscreen");
     }
 }

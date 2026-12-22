@@ -25,6 +25,7 @@ use crate::animation::{Animation, Clock};
 use crate::input::swipe_tracker::SwipeTracker;
 use crate::layout::RenderLayer;
 use crate::niri_render_elements;
+use crate::render_helpers::primary_gpu_texture::PrimaryGpuTextureRenderElement; // ashd
 use crate::render_helpers::renderer::NiriRenderer;
 use crate::render_helpers::shadow::ShadowRenderElement;
 use crate::render_helpers::solid_color::SolidColorRenderElement;
@@ -91,8 +92,8 @@ pub struct Monitor<W: LayoutElement> {
     /// ashd: workspaces on the way to their new places in the overview after others were added or
     /// removed. In rows, down to 0.
     pub(super) workspace_moves: Vec<(WorkspaceId, Animation)>,
-    /// ashd: the zoom, the partings or the moves started to change, and nobody was told to redraw
-    /// the output for it yet.
+    /// ashd: the zoom, the partings or the moves started to change, or a label did, and nobody was
+    /// told to redraw the output for it yet.
     pub(super) overview_needs_redraw: bool,
     /// Clock for driving animations.
     pub(super) clock: Clock,
@@ -204,6 +205,8 @@ niri_render_elements! {
         UncroppedInsertHint = InsertHintRenderElement,
         Shadow = ShadowRenderElement,
         SolidColor = SolidColorRenderElement,
+        // ashd: labels of the workspaces in the overview.
+        Label = PrimaryGpuTextureRenderElement,
     }
 }
 
@@ -1502,7 +1505,7 @@ impl<W: LayoutElement> Monitor<W> {
         ws_size.to_physical_precise_ceil(scale).to_logical(scale)
     }
 
-    fn workspace_gap(&self, zoom: f64) -> f64 {
+    pub(super) fn workspace_gap(&self, zoom: f64) -> f64 {
         let scale = self.scale.fractional_scale();
         let gap = self.view_size.h * 0.1 * zoom;
         round_logical_in_physical_max1(scale, gap)

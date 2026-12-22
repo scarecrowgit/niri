@@ -1084,7 +1084,7 @@ impl<W: LayoutElement> Workspace<W> {
         let style = LabelStyle {
             size: canvas.title_labels_size,
             text_color: title_bar.text_color,
-            background_color: title_bar.background_color,
+            background_color: Some(title_bar.background_color),
         };
         let accent = LabelStyle {
             text_color: self.options.layout.focus_ring.active_color,

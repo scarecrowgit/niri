@@ -1164,3 +1164,161 @@ fn parting_survives_changes_during_a_drag() {
     );
     assert!(!layout.are_animations_ongoing(None));
 }
+
+/// [`options`] with the labels of the workspaces on.
+fn options_with_labels() -> Options {
+    let mut options = options();
+    options.overview.workspace_label.off = false;
+    options
+}
+
+/// Labels of the workspaces that output `n` shows, from top to bottom.
+fn labels(layout: &Layout<TestWindow>, n: usize) -> Vec<&str> {
+    let workspaces = monitor(layout, n).workspaces_with_render_geo_cull(false);
+    workspaces.map(|(ws, _)| ws.overview_label.text()).collect()
+}
+
+/// Lets the layout catch up and returns the names of the outputs that it wants to be redrawn.
+fn redraws(layout: &mut Layout<TestWindow>) -> Vec<String> {
+    advance(layout, 0);
+    let outputs = layout.take_overview_redraws();
+    outputs.iter().map(|output| output.name()).collect()
+}
+
+fn named_workspace(ws_name: usize) -> Op {
+    Op::AddNamedWorkspace {
+        ws_name,
+        output_names: vec![],
+        layout_config: None,
+    }
+}
+
+#[test]
+fn overview_labels_tell_number_name_and_windows() {
+    let mut options = options_with_labels();
+    options.layout.fullscreen_workspaces = true;
+    // New named workspaces go to the top: 3 (hidden), 2, 1, and the empty one.
+    let ops = [
+        Op::AddOutput(1),
+        named_workspace(1),
+        named_workspace(2),
+        Op::Scratch(ScratchOp::AddHiddenWorkspace {
+            ws_name: 3,
+            output_names: vec![],
+        }),
+        Op::FocusWorkspace(1),
+        window(1),
+        window(2),
+        window(3),
+        Op::SetWindowFloating {
+            id: Some(3),
+            floating: true,
+        },
+        Op::FullscreenWindow(1),
+        Op::CompleteAnimations,
+        Op::ToggleOverview,
+        Op::CompleteAnimations,
+    ];
+    let mut layout = check_ops_with_options(options, ops);
+    let mon = monitor(&layout, 1);
+    assert!(mon.workspaces[0].is_hidden());
+    // The hidden workspace has no label and no number. The one of the fullscreen window has a
+    // label, and the numbers go on after it as if it was not there.
+    assert_eq!(
+        labels(&layout, 1),
+        [
+            "01  ws2  ·  2",
+            "fullscreen",
+            "02  ws1  ·  empty",
+            "03  ·  empty"
+        ]
+    );
+    assert_eq!(mon.workspaces[0].overview_label.text(), "");
+
+    // The window comes back.
+    check_ops_on_layout(&mut layout, [Op::FullscreenWindow(1)]);
+    finish_animations(&mut layout);
+    finish_animations(&mut layout);
+    assert_eq!(
+        labels(&layout, 1),
+        ["01  ws2  ·  3", "02  ws1  ·  empty", "03  ·  empty"]
+    );
+}
+
+#[test]
+fn overview_label_does_not_count_a_dragged_window() {
+    let ops = [
+        Op::AddOutput(1),
+        window(1),
+        window(2),
+        Op::FocusWorkspaceDown,
+        window(3),
+        Op::FocusWorkspace(0),
+        Op::ToggleOverview,
+        Op::CompleteAnimations,
+    ];
+    let mut layout = check_ops_with_options(options_with_labels(), ops);
+    assert_eq!(labels(&layout, 1), ["01  ·  2", "02  ·  1", "03  ·  empty"]);
+
+    let there = window_center(&layout, 1, 3);
+    drag(&mut layout, 2, there);
+    advance(&mut layout, 0);
+    assert_eq!(labels(&layout, 1), ["01  ·  1", "02  ·  1", "03  ·  empty"]);
+
+    check_ops_on_layout(&mut layout, [Op::InteractiveMoveEnd { window: 2 }]);
+    advance(&mut layout, 0);
+    assert_eq!(labels(&layout, 1), ["01  ·  1", "02  ·  2", "03  ·  empty"]);
+}
+
+#[test]
+fn overview_label_change_redraws_its_output() {
+    let mut ops = output_with_windows(2, [2]);
+    ops.extend(output_with_windows(1, [1]));
+    ops.extend([Op::ToggleOverview, Op::CompleteAnimations]);
+    let mut layout = check_ops_with_options(options_with_labels(), ops);
+    layout.take_overview_redraws();
+    assert!(redraws(&mut layout).is_empty());
+
+    let name = Op::SetWorkspaceName {
+        new_ws_name: 1,
+        ws_name: None,
+    };
+    check_ops_on_layout(&mut layout, [name]);
+    assert_eq!(redraws(&mut layout), ["output1"]);
+    assert_eq!(labels(&layout, 1)[0], "01  ws1  ·  1");
+
+    check_ops_on_layout(&mut layout, [Op::UnnameWorkspace { ws_name: 1 }]);
+    assert_eq!(redraws(&mut layout), ["output1"]);
+    assert_eq!(labels(&layout, 1)[0], "01  ·  1");
+
+    // A window goes away on the output without the focus.
+    check_ops_on_layout(&mut layout, [Op::CloseWindow(2)]);
+    assert_eq!(redraws(&mut layout), ["output2"]);
+    assert_eq!(labels(&layout, 2)[0], "01  ·  empty");
+    assert!(redraws(&mut layout).is_empty());
+}
+
+#[test]
+fn overview_labels_need_the_option_and_the_overview() {
+    let name = Op::SetWorkspaceName {
+        new_ws_name: 1,
+        ws_name: None,
+    };
+
+    let mut layout = three_workspaces(options());
+    layout.take_overview_redraws();
+    check_ops_on_layout(&mut layout, [name.clone()]);
+    assert!(redraws(&mut layout).is_empty());
+
+    let ops = output_with_windows(1, [1]);
+    let mut layout = check_ops_with_options(options_with_labels(), ops);
+    check_ops_on_layout(&mut layout, [name]);
+    assert!(redraws(&mut layout).is_empty());
+
+    // The option turned on in the open overview.
+    let mut layout = three_workspaces(options());
+    assert_eq!(labels(&layout, 1), [""; 4]);
+    layout.update_options(options_with_labels());
+    assert_eq!(redraws(&mut layout), ["output1"]);
+    assert_eq!(labels(&layout, 1)[0], "01  ·  1");
+}

@@ -118,11 +118,13 @@ impl MergeWith<ClipboardPart> for Clipboard {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Overview {
     pub zoom: f64,
     pub backdrop_color: Color,
     pub workspace_shadow: WorkspaceShadow,
+    /// ashd: labels above the workspaces.
+    pub workspace_label: WorkspaceLabel,
 }
 
 impl Default for Overview {
@@ -131,11 +133,12 @@ impl Default for Overview {
             zoom: 0.5,
             backdrop_color: DEFAULT_BACKDROP_COLOR,
             workspace_shadow: WorkspaceShadow::default(),
+            workspace_label: WorkspaceLabel::default(), // ashd
         }
     }
 }
 
-#[derive(knuffel::Decode, Debug, Clone, Copy, PartialEq)]
+#[derive(knuffel::Decode, Debug, Clone, PartialEq)]
 pub struct OverviewPart {
     #[knuffel(child, unwrap(argument))]
     pub zoom: Option<FloatOrInt<0, 1>>,
@@ -143,12 +146,58 @@ pub struct OverviewPart {
     pub backdrop_color: Option<Color>,
     #[knuffel(child)]
     pub workspace_shadow: Option<WorkspaceShadowPart>,
+    /// ashd: labels above the workspaces.
+    #[knuffel(child)]
+    pub workspace_label: Option<WorkspaceLabelPart>,
 }
 
 impl MergeWith<OverviewPart> for Overview {
     fn merge_with(&mut self, part: &OverviewPart) {
         merge!((self, part), zoom, workspace_shadow);
+        merge!((self, part), workspace_label); // ashd
         merge_clone!((self, part), backdrop_color);
+    }
+}
+
+/// ashd: labels above the workspaces in the overview: number, name and window count.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WorkspaceLabel {
+    pub off: bool,
+    /// Pango font description; its size is ignored.
+    pub font: String,
+    pub active_color: Color,
+    pub inactive_color: Color,
+}
+
+impl Default for WorkspaceLabel {
+    fn default() -> Self {
+        Self {
+            off: true,
+            font: String::from("sans"),
+            active_color: Color::from_rgba8_unpremul(0xda, 0xd7, 0xcf, 0xff),
+            inactive_color: Color::from_rgba8_unpremul(0x96, 0x93, 0x8b, 0xff),
+        }
+    }
+}
+
+/// ashd: one `workspace-label {}` section as parsed from the config.
+#[derive(knuffel::Decode, Debug, Default, Clone, PartialEq)]
+pub struct WorkspaceLabelPart {
+    #[knuffel(child)]
+    pub off: bool,
+    #[knuffel(child, unwrap(argument))]
+    pub font: Option<String>,
+    #[knuffel(child)]
+    pub active_color: Option<Color>,
+    #[knuffel(child)]
+    pub inactive_color: Option<Color>,
+}
+
+impl MergeWith<WorkspaceLabelPart> for WorkspaceLabel {
+    fn merge_with(&mut self, part: &WorkspaceLabelPart) {
+        // The presence of a `workspace-label {}` block turns the labels on, unless it says `off`.
+        self.off = part.off;
+        merge_clone!((self, part), font, active_color, inactive_color);
     }
 }
 
