@@ -4,6 +4,9 @@
 //! ([`fitted_zoom`]). [`Monitor::overview_zoom`] is the zoom that is on screen: that one with the
 //! progress of opening or closing applied.
 //!
+//! The active workspace is in the middle of the screen, except where the row of workspaces would
+//! leave a part of the screen empty at one of its ends: it stops there ([`Monitor::row_shift`]).
+//!
 //! While a window is dragged in the overview, the neighbours of the place where it would be
 //! dropped move apart ([`Partings`]): the workspaces around a gap where a new one would appear, or
 //! the columns around the insert position.
@@ -208,6 +211,16 @@ impl Partings {
     }
 }
 
+/// A workspace on the way to its new place in the row.
+#[derive(Debug)]
+pub struct WorkspaceMove {
+    id: WorkspaceId,
+    /// How far down it is drawn from its place, in rows. Goes to 0.
+    amount: Animation,
+    /// [`Monitor::overview_share`] at the start of the move.
+    share: f64,
+}
+
 /// The opacity that the highlight gives to a tile.
 #[derive(Debug)]
 pub struct Dimming {
@@ -325,7 +338,7 @@ impl<W: LayoutElement> Monitor<W> {
             changed |= ws.scrolling_mut().part_columns(gap);
         }
 
-        self.workspace_moves.retain(|(_, anim)| !anim.is_done());
+        self.workspace_moves.retain(|move_| !move_.amount.is_done());
 
         if changed {
             self.overview_needs_redraw = true;
@@ -442,6 +455,67 @@ impl<W: LayoutElement> Monitor<W> {
         progress.map_or(0., |p| p.clamped_value().clamp(0., 1.))
     }
 
+    /// How far down the row of workspaces is drawn from where the workspace at
+    /// [`Self::workspace_render_idx`] would be in the middle of the screen, on the output.
+    ///
+    /// The row stops when the gap above its first workspace is at the top of the screen, or its
+    /// last workspace at the bottom. If it is shorter than the screen, it is in the middle as a
+    /// whole.
+    ///
+    /// Only for drawing: gestures and workspace switches go by the index, which knows nothing of
+    /// this. Neither do partings and moves count here, or the row would answer to them.
+    pub(super) fn row_shift(&self) -> f64 {
+        let share = self.overview_share();
+        if share == 0. {
+            return 0.;
+        }
+
+        let idx = self.workspace_render_idx();
+        let (first, last) = self.row_stops();
+        let stopped = if first < last {
+            idx.clamp(first, last)
+        } else {
+            (first + last) / 2.
+        };
+        (idx - stopped) * self.workspace_size_with_gap(self.overview_zoom()).h * share
+    }
+
+    /// Visual indices of the workspace in the middle of the screen when the row is at its top and
+    /// at its bottom end. The second one is the smaller one if the row is shorter than the screen.
+    fn row_stops(&self) -> (f64, f64) {
+        let zoom = self.overview_zoom();
+        let gap = self.workspace_gap(zoom);
+        let ws_height = self.workspace_size(zoom).h;
+        let row = ws_height + gap;
+        let height = self.view_size().h;
+        // As in workspaces_render_geo().
+        let middle = (height - ws_height) / 2.;
+        let middle = round_logical_in_physical(self.scale().fractional_scale(), middle);
+
+        let count = self.visible_workspace_count() as f64;
+        (
+            (middle - gap) / row,
+            (middle + count * row - gap - height) / row,
+        )
+    }
+
+    /// How far a drag near an edge of the screen can scroll the row, in visual indices; `None` if
+    /// all of it is in sight.
+    pub(super) fn row_scroll_range(&self) -> Option<(f64, f64)> {
+        let (first, last) = self.row_stops();
+        let gap = self.workspace_gap(self.overview_zoom());
+        let row = self.workspace_size_with_gap(self.overview_zoom()).h;
+        // The sizes are rounded, so a row that just fits may miss it by some pixels.
+        if last - first < gap / row / 2. {
+            return None;
+        }
+
+        // Not further than to the first or last workspace while the zoom is still close to 1.
+        let max = (self.visible_workspace_count() - 1) as f64;
+        let first = first.max(0.);
+        Some((first, last.min(max).max(first)))
+    }
+
     /// How much wider a drag has opened the gap above the workspace at `idx`, on the output.
     pub(super) fn workspace_gap_parting(&self, idx: usize) -> f64 {
         let height = self.workspace_size(self.overview_zoom()).h;
@@ -459,7 +533,7 @@ impl<W: LayoutElement> Monitor<W> {
         let zoom = self.overview_zoom();
         let share = self.overview_share();
         let part = self.workspace_size(zoom).h * WS_PART / 2. * share;
-        let row = self.workspace_size_with_gap(zoom).h * share;
+        let row = self.workspace_size_with_gap(zoom).h;
 
         let partings = self
             .workspace_partings
@@ -486,21 +560,26 @@ impl<W: LayoutElement> Monitor<W> {
     /// Whether workspaces part, close up, or are on the way to new places.
     pub(super) fn are_workspaces_moving(&self) -> bool {
         self.workspace_partings.are_animations_ongoing()
-            || self.workspace_moves.iter().any(|(_, anim)| !anim.is_done())
+            || self.workspace_moves.iter().any(|m| !m.amount.is_done())
     }
 
     /// How far down a workspace still is from its place in the row, in rows.
     fn workspace_move(&self, id: WorkspaceId) -> f64 {
-        let mut moves = self.workspace_moves.iter();
-        let anim = moves.find(|(ws_id, _)| *ws_id == id).map(|(_, anim)| anim);
-        anim.filter(|anim| !anim.is_done())
-            .map_or(0., Animation::value)
+        let move_ = self.workspace_moves.iter().find(|move_| move_.id == id);
+        let Some(move_) = move_.filter(|move_| !move_.amount.is_done()) else {
+            return 0.;
+        };
+        // Nothing is left of it when the overview closes in the meantime. When it opens instead,
+        // the distance is right from the start.
+        move_.amount.value() * (self.overview_share() / move_.share).min(1.)
     }
 
-    /// Adds or removes workspaces so that in the overview the other ones move to their new places
+    /// Adds, removes or reorders workspaces so that in the overview they move to their new places
     /// smoothly. An added one comes out of the gap that it is in.
+    ///
+    /// May be nested: what the inner call has taken care of is not a change for the outer one.
     pub(super) fn animate_workspace_moves(&mut self, change: impl FnOnce(&mut Self)) {
-        if !self.overview_open {
+        if self.overview_progress.is_none() {
             change(self);
             return;
         }
@@ -514,7 +593,7 @@ impl<W: LayoutElement> Monitor<W> {
         change(self);
         let after = tops(self);
 
-        // On the first frames of opening there is no telling the offset.
+        // Hardly anything of the overview is there yet, or any more.
         let share = self.overview_share();
         if share < 0.01 {
             return;
@@ -539,10 +618,13 @@ impl<W: LayoutElement> Monitor<W> {
                 continue;
             }
 
-            let from = self.workspace_move(*id) + (from - top) / (row * share);
-            let anim = Animation::new(self.clock.clone(), from, 0., 0., config);
-            self.workspace_moves.retain(|(ws_id, _)| ws_id != id);
-            self.workspace_moves.push((*id, anim));
+            let from = self.workspace_move(*id) + (from - top) / row;
+            self.workspace_moves.retain(|move_| move_.id != *id);
+            self.workspace_moves.push(WorkspaceMove {
+                id: *id,
+                amount: Animation::new(self.clock.clone(), from, 0., 0., config),
+                share,
+            });
             self.overview_needs_redraw = true;
         }
     }

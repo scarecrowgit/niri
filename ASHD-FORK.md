@@ -2172,6 +2172,35 @@ the zoom on screen; there is no `Layout::overview_zoom` any more.
 | `src/niri.rs` | `advance_animations` redraws the outputs whose zoom started to change (`Layout::take_overview_redraws`): what changed it may have happened on another output. An added or removed output redraws the other ones, which show other workspaces even if their zoom stays |
 | `src/layout/tests/overview.rs`, `src/tests/ashd_overview.rs` (new) | tests (`cargo test -p niri zoom_fits`, `overview_zoom`) |
 
+### The row of workspaces stops at its ends
+
+Upstream the active workspace is always in the middle of the screen, which leaves up to a third of the
+screen empty at the first and the last one. Here the row stops like a scrolled list: the gap above the
+first workspace (with its label) goes no lower than the top of the screen, the last workspace no higher
+than the bottom. A row that is shorter than the screen is in the middle as a whole. So up to three
+workspaces are in sight whichever is active, and near an end of a longer row going from one workspace
+to the next moves only the focus ring.
+
+- Only the drawing is shifted, in `Monitor::workspaces_render_geo`, and everything that reads it
+  follows: hit tests, drops, labels, layers. `workspace_render_idx` is not, so gestures and switches
+  count as before. A swipe near an end thus has a dead travel of up to one workspace.
+- The shift grows with the progress of opening, so closing lands on the active workspace, and outside
+  the overview nothing changes, the rubber band of a workspace swipe included.
+- A workspace that is added or removed can now move the whole row. In the overview, also while it
+  closes, all of them move to their new places from where they are drawn, with the `window-movement`
+  animation. The same goes for reordering them. When whole workspaces come from or go to another
+  output, and when the config or a hidden workspace changes, the row may jump.
+- A drag near the top or bottom edge scrolls only as far as there is something to see. At an end, or
+  with the whole row in sight, the edge zone does nothing, so what is held there over a window or
+  a workspace opens it as anywhere else.
+
+| File | Change |
+| --- | --- |
+| `src/layout/overview_ext.rs` | `Monitor`: `row_shift`, `row_stops`, `row_scroll_range`; `animate_workspace_moves` also while closing; `WorkspaceMove` |
+| `src/layout/monitor.rs` | the shift in `workspaces_render_geo`; `add_workspace_at` and `clean_up_workspaces` are animated; the bounds in `dnd_scroll_gesture_scroll` |
+| `src/layout/mod.rs` | animates the clean-up after a closed window and the reordering actions |
+| `src/layout/tests/overview/row.rs` (new) | tests (`cargo test -p niri overview::row`) |
+
 ### Neighbours part around the drop place
 
 While a window is dragged in the open overview, the neighbours of the place where it would land move
@@ -2188,9 +2217,8 @@ apart, and the insert hint fills the room:
   drop there hides it).
 - From one gap to another the first one closes while the second one opens. All of it moves with the
   `window-movement` animation; `off` makes it immediate.
-- After a drop everything goes from where it was drawn to its new place. For that, workspaces
-  now move there instead of jumping when a drop in the overview adds one between them, and also when
-  an emptied one is cleaned up. The new workspace comes out of the middle of the gap.
+- After a drop everything goes from where it was drawn to its new place, also when an emptied
+  workspace is cleaned up. The new workspace comes out of the middle of the gap.
 - If the overview closes during a drag, the partings of workspaces shrink with its progress, so the
   normal screen has none.
 
@@ -2198,15 +2226,14 @@ The state follows the insert hint, which `Layout::advance_animations` now update
 An output whose neighbours start to move is redrawn even if the dragged window has left it.
 
 Known limits: moving a column with a key across the open gap in the middle of a drag makes it change
-sides at once; a workspace that goes away in the overview because its last window was closed (not
-dragged) may still jump as upstream.
+sides at once.
 
 | File | Change |
 | --- | --- |
-| `src/layout/overview_ext.rs` | `Parting`, `Partings`; `Monitor`: `update_partings`, `workspace_offsets`, `animate_workspace_moves`; `Layout`: `update_partings`, `set_interactive_move_captured`, `take_overview_redraws` |
-| `src/layout/monitor.rs` | `workspace_partings` and `workspace_moves`, which count in the ongoing animations; `workspaces_render_geo` adds the offsets; `insert_hint_between`; clean-up after a workspace switch is animated; `insert_position` works with all workspaces off screen |
+| `src/layout/overview_ext.rs` | `Parting`, `Partings`; `Monitor`: `update_partings`, `workspace_offsets`, `animate_workspace_moves` (after a drop); `Layout`: `update_partings`, `set_interactive_move_captured`, `take_overview_redraws` |
+| `src/layout/monitor.rs` | `workspace_partings` and `workspace_moves`, which count in the ongoing animations; `workspaces_render_geo` adds the offsets; `insert_hint_between`; `insert_position` works with all workspaces off screen |
 | `src/layout/scrolling.rs` | `part_columns`; render positions, view rects and the insert hint area add the offsets |
-| `src/layout/mod.rs` | updates the partings in `advance_animations`; animates the workspace that a drop adds |
+| `src/layout/mod.rs` | updates the partings in `advance_animations` |
 | `src/niri.rs` | tells the layout when the pointer is over the scratchpad panel |
 | `src/layout/tests/overview.rs`, `src/tests/ashd_overview.rs` | tests (`cargo test -p niri overview`) |
 

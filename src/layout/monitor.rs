@@ -13,7 +13,7 @@ use smithay::utils::{Logical, Point, Rectangle, Size};
 use super::canvas::AnimatedZoom; // ashd
 use super::fullscreen_ws::FullscreenReturn; // ashd
 use super::insert_hint_element::{InsertHintElement, InsertHintRenderElement};
-use super::overview_ext::Partings; // ashd
+use super::overview_ext::{Partings, WorkspaceMove}; // ashd
 use super::scrolling::{Column, ColumnWidth};
 use super::tile::Tile;
 use super::workspace::{
@@ -90,8 +90,8 @@ pub struct Monitor<W: LayoutElement> {
     /// ashd: workspaces that part around the gap under a dragged window. By visual index.
     pub(super) workspace_partings: Partings,
     /// ashd: workspaces on the way to their new places in the overview after others were added or
-    /// removed. In rows, down to 0.
-    pub(super) workspace_moves: Vec<(WorkspaceId, Animation)>,
+    /// removed.
+    pub(super) workspace_moves: Vec<WorkspaceMove>,
     /// ashd: the zoom, the partings or the moves started to change, or a label did, and nobody was
     /// told to redraw the output for it yet.
     pub(super) overview_needs_redraw: bool,
@@ -443,6 +443,11 @@ impl<W: LayoutElement> Monitor<W> {
     }
 
     pub fn add_workspace_at(&mut self, idx: usize) {
+        // ashd: in the overview the other ones move there from where they are now.
+        self.animate_workspace_moves(|mon| mon.add_workspace_at_inner(idx));
+    }
+
+    fn add_workspace_at_inner(&mut self, idx: usize) {
         let ws = Workspace::new(
             self.output.clone(),
             self.clock.clone(),
@@ -687,6 +692,10 @@ impl<W: LayoutElement> Monitor<W> {
     }
 
     pub fn clean_up_workspaces(&mut self) {
+        self.animate_workspace_moves(Self::clean_up_workspaces_inner); // ashd
+    }
+
+    fn clean_up_workspaces_inner(&mut self) {
         assert!(self.workspace_switch.is_none());
 
         // ashd: workspaces whose fullscreen window has left go first.
@@ -1146,7 +1155,7 @@ impl<W: LayoutElement> Monitor<W> {
             Some(WorkspaceSwitch::Animation(anim)) => {
                 if anim.is_done() {
                     self.workspace_switch = None;
-                    self.animate_workspace_moves(Self::clean_up_workspaces); // ashd
+                    self.clean_up_workspaces();
                 }
             }
             Some(WorkspaceSwitch::Gesture(gesture)) => {
@@ -1635,6 +1644,7 @@ impl<W: LayoutElement> Monitor<W> {
             .to_logical(scale);
 
         let first_ws_y = -self.workspace_render_idx() * ws_height_with_gap;
+        let first_ws_y = first_ws_y + self.row_shift(); // ashd: the row stops at its ends
         let first_ws_y = round_logical_in_physical(scale, first_ws_y);
 
         // ashd: hidden workspaces take up no space; they get the geometry of the next visible
@@ -2176,8 +2186,7 @@ impl<W: LayoutElement> Monitor<W> {
 
     pub fn dnd_scroll_gesture_scroll(&mut self, pos: Point<f64, Logical>, speed: f64) -> bool {
         let zoom = self.overview_zoom();
-        // ashd: gesture bounds count visible workspaces only.
-        let workspace_count = self.visible_workspace_count();
+        let scroll_range = self.row_scroll_range(); // ashd
 
         let Some(WorkspaceSwitch::Gesture(gesture)) = &mut self.workspace_switch else {
             return false;
@@ -2223,6 +2232,15 @@ impl<W: LayoutElement> Monitor<W> {
         };
         let delta = delta * speed;
 
+        // ashd: there is nothing to scroll if the row is at that end already.
+        let (min, max) = scroll_range.unwrap_or((gesture.current_idx, gesture.current_idx));
+        let is_at_end = if delta < 0. {
+            gesture.current_idx <= min
+        } else {
+            gesture.current_idx >= max
+        };
+        let delta = if is_at_end { 0. } else { delta };
+
         let now = self.clock.now_unadjusted();
         gesture.dnd_last_event_time = Some(now);
 
@@ -2251,7 +2269,7 @@ impl<W: LayoutElement> Monitor<W> {
         let pos = gesture.tracker.pos() / total_height;
         let unclamped = gesture.start_idx + pos;
 
-        let (min, max) = gesture.min_max(workspace_count);
+        // ashd: min and max are where the row stops.
         let clamped = unclamped.clamp(min, max);
 
         // Make sure that DnD scrolling too much outside the min/max does not "build up".

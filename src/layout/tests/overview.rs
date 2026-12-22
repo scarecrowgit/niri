@@ -9,6 +9,8 @@ use super::monitor::{InsertPosition, InsertWorkspace};
 use super::overview_ext::{COLUMN_PART, DIMMED_ALPHA, WS_PART};
 use super::*;
 
+mod row;
+
 /// The zoom at which two and three workspaces fill the height (each with its gap, 0.1 of it).
 const TWO_ROWS: f64 = 1. / 2.2;
 const THREE_ROWS: f64 = 1. / 3.3;
@@ -866,9 +868,14 @@ fn springs() -> Options {
 #[test]
 fn parting_does_not_flip_the_drop_place_of_a_pointer_at_rest() {
     for options in [options(), springs()] {
-        // From the first workspace to the third one, away from the edges that scroll.
-        for y in 240..=660 {
+        // With the first and the last one active, away from the edges that scroll.
+        let places = [0, 3].map(|active| (60..=660).map(move |y| (active, y)));
+        for (active, y) in places.into_iter().flatten() {
             let mut layout = three_workspaces(options.clone());
+            check_ops_on_layout(
+                &mut layout,
+                [Op::FocusWorkspace(active), Op::CompleteAnimations],
+            );
             let pos = Point::from((640., f64::from(y)));
             drag(&mut layout, 2, pos);
             let place = insert_workspace(&layout, pos);
@@ -877,7 +884,7 @@ fn parting_does_not_flip_the_drop_place_of_a_pointer_at_rest() {
                 assert_eq!(
                     insert_workspace(&layout, pos),
                     place,
-                    "y {y}, frame {frame}"
+                    "workspace {active}, y {y}, frame {frame}"
                 );
             }
         }

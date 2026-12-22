@@ -1319,11 +1319,14 @@ impl<W: LayoutElement> Layout<W> {
                                 && !mon.is_fullscreen_origin(idx)
                             // ashd
                             {
-                                mon.workspaces.remove(idx);
+                                // ashd: in the overview the other ones close up smoothly.
+                                mon.animate_workspace_moves(|mon| {
+                                    mon.workspaces.remove(idx);
 
-                                if idx < mon.active_workspace_idx {
-                                    mon.active_workspace_idx -= 1;
-                                }
+                                    if idx < mon.active_workspace_idx {
+                                        mon.active_workspace_idx -= 1;
+                                    }
+                                });
                             }
 
                             // Special case handling when empty_workspace_above_first is set and all
@@ -1334,8 +1337,11 @@ impl<W: LayoutElement> Layout<W> {
                             {
                                 assert!(!mon.workspaces[0].has_windows_or_name());
                                 assert!(!mon.workspaces[1].has_windows_or_name());
-                                mon.workspaces.remove(1);
-                                mon.active_workspace_idx = 0;
+                                // ashd
+                                mon.animate_workspace_moves(|mon| {
+                                    mon.workspaces.remove(1);
+                                    mon.active_workspace_idx = 0;
+                                });
                             }
                             return Some(removed);
                         }
@@ -4524,8 +4530,7 @@ impl<W: LayoutElement> Layout<W> {
                             // Reuse the bottom empty workspace.
                             mon.workspaces.len() - 1
                         } else {
-                            // ashd: the neighbours move there from where they are now.
-                            mon.animate_workspace_moves(|mon| mon.add_workspace_at(ws_idx));
+                            mon.add_workspace_at(ws_idx);
                             ws_idx
                         }
                     }
@@ -4794,14 +4799,14 @@ impl<W: LayoutElement> Layout<W> {
         let Some(monitor) = self.active_monitor() else {
             return;
         };
-        monitor.move_workspace_down();
+        monitor.animate_workspace_moves(Monitor::move_workspace_down); // ashd
     }
 
     pub fn move_workspace_up(&mut self) {
         let Some(monitor) = self.active_monitor() else {
             return;
         };
-        monitor.move_workspace_up();
+        monitor.animate_workspace_moves(Monitor::move_workspace_up); // ashd
     }
 
     pub fn move_workspace_to_idx(
@@ -4834,7 +4839,8 @@ impl<W: LayoutElement> Layout<W> {
 
         // ashd: `new_idx` is a visual index (hidden workspaces don't count).
         let new_idx = scratch::real_ws_idx(&monitor.workspaces, new_idx);
-        monitor.move_workspace_to_idx(old_idx, new_idx);
+        // ashd
+        monitor.animate_workspace_moves(|mon| mon.move_workspace_to_idx(old_idx, new_idx));
     }
 
     pub fn set_workspace_name(&mut self, name: String, reference: Option<WorkspaceReference>) {

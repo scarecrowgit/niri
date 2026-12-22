@@ -191,8 +191,13 @@ fn drag_over_gap_of_second_output(f: &mut Fixture, id: ClientId) -> Window {
 fn second_output_parting(f: &mut Fixture) -> f64 {
     let second = f.niri_output(2);
     let mon = f.niri().layout.monitor_for_output(&second).unwrap();
-    let geo = mon.workspaces_render_geo().next().unwrap();
-    (geo.loc.y - (1080. - geo.size.h) / 2.).abs()
+    // Without one there is as much room above the first gap as below the last workspace.
+    let mut geo = mon.workspaces_with_render_geo_cull(false);
+    let first = geo.next().unwrap().1;
+    let last = geo.last().map_or(first, |(_, geo)| geo);
+    let above = first.loc.y - first.size.h * 0.1;
+    let below = 1080. - last.loc.y - last.size.h;
+    ((above - below) / 2.).abs()
 }
 
 #[test]
@@ -495,13 +500,13 @@ fn egl_overview_label_is_hidden_at_the_gap_under_a_dragged_window() {
     f.niri_complete_animations();
     f.double_roundtrip(id);
 
-    // Only the first one is left, and it moved up with its workspace. The third one went down, off
+    // Only the third one is left, and it moved down with its workspace. The first one went up, off
     // the screen.
     let drawn = labels(&mut f);
     let geos = workspaces(&mut f);
     assert_eq!(drawn.len(), 1, "{drawn:?}");
-    assert!(drawn[0].geo.loc.y < geos[0].loc.y);
-    assert!(geos[0].loc.y - drawn[0].geo.loc.y < 40.);
+    assert!(drawn[0].geo.loc.y < geos[2].loc.y);
+    assert!(geos[2].loc.y - drawn[0].geo.loc.y < 40.);
 
     // From front to back: the dragged window and the hint, the workspaces, the label, the
     // backdrop.
