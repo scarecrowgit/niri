@@ -1441,7 +1441,8 @@ impl State {
                 length(t.decide_acc).max(length(t.decide_extent)) >= TOUCH_DECIDE_DISTANCE
             } else {
                 let moved = length(t.decide_acc) >= TOUCH_DECIDE_DISTANCE;
-                let pinched = t.decide_log_scale.abs() >= TOUCH_PINCH_DEAD_ZONE;
+                // Four fingers only swipe.
+                let pinched = t.peak < 4 && t.decide_log_scale.abs() >= TOUCH_PINCH_DEAD_ZONE;
                 // Fingers of one hand land within a few frames; the device reports some late.
                 // Wait for them so that a 4-finger swipe is not taken for 3 fingers.
                 let settled = t.peak >= 4 || time.saturating_sub(t.peak_time) >= TOUCH_SETTLE;

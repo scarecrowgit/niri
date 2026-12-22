@@ -1395,6 +1395,97 @@ fn touch_window_drag_in_the_overview_goes_on_when_the_highlight_changes() {
     assert!(touch_drags_window(&mut f));
 }
 
+#[test]
+fn touch_four_finger_pinch_in_the_overview_is_no_swipe() {
+    let (mut f, _, on_window) = set_up_overview();
+    hand_down(&mut f, 1, 4, on_window);
+    // The fingers spread, and the hand sinks a little.
+    for i in 1..=20u32 {
+        let t = 20 + 8 * u64::from(i);
+        let state = f.niri_state();
+        for n in 0..4 {
+            let (x, y) = hand(on_window, n);
+            let spread = (f64::from(n) - 1.5) * 8. * f64::from(i);
+            state.process_input_event(InputEvent::<TestInputBackend>::TouchMotion {
+                event: touch_event(t, n, x + spread, y + 0.4 * f64::from(i)),
+            });
+        }
+        state.process_input_event(InputEvent::<TestInputBackend>::TouchFrame {
+            event: touch_event(t, 0, 0., 0.),
+        });
+        assert_progress(&mut f, 1.);
+    }
+    hand_up(&mut f, 200, 4);
+    grace_expires(&mut f);
+    f.niri_complete_animations();
+    assert!(f.niri().layout.is_overview_open());
+    assert_only_overview(&mut f);
+}
+
+#[test]
+fn touch_four_finger_swipe_cancelled_leaves_nothing_behind() {
+    let (mut f, _, on_window) = set_up_overview();
+    hand_down(&mut f, 1, 4, on_window);
+    for i in 1..=10u32 {
+        let by = (0., 10. * f64::from(i));
+        hand_move(&mut f, 20 + 8 * u64::from(i), 4, on_window, by);
+    }
+    assert!(overview_progress(&mut f) < 1.);
+    f.niri_state()
+        .process_input_event(InputEvent::<TestInputBackend>::TouchCancel {
+            event: touch_event(110, 0, 0., 0.),
+        });
+    f.niri_complete_animations();
+    // It ends as if the fingers had lifted there.
+    assert!(!f.niri().touch_tracker.claimed);
+    assert!(!f.niri().seat.get_touch().unwrap().is_grabbed());
+    assert!(!f.niri().layout.are_animations_ongoing(None));
+    let is_open = f.niri().layout.is_overview_open();
+    assert_eq!(overview_progress(&mut f), if is_open { 1. } else { 0. });
+}
+
+#[test]
+fn key_toggle_during_an_overview_swipe_wins() {
+    // On the touchpad.
+    let (mut f, _, _) = set_up("strip");
+    touchpad_swipe_begin(&mut f, 4);
+    for i in 1..=10 {
+        touchpad_swipe_update(&mut f, i, 4, 0., -10.);
+    }
+    assert!(f.niri().layout.is_overview_open());
+    f.niri_state()
+        .do_action(Action::ToggleOverview, false, InputTime::now());
+    f.niri_complete_animations();
+    assert_progress(&mut f, 0.);
+    // The rest of the swipe does nothing.
+    for i in 11..=20 {
+        touchpad_swipe_update(&mut f, i, 4, 0., -10.);
+    }
+    touchpad_swipe_end(&mut f, 21, 4);
+    f.niri_complete_animations();
+    assert_progress(&mut f, 0.);
+    assert_eq!(f.niri().gesture_swipe_fingers, 0);
+
+    // On the touchscreen.
+    let (mut f, _, on_window) = set_up_overview();
+    hand_down(&mut f, 1, 4, on_window);
+    for i in 1..=5u32 {
+        let by = (0., 10. * f64::from(i));
+        hand_move(&mut f, 20 + 8 * u64::from(i), 4, on_window, by);
+    }
+    f.niri_state()
+        .do_action(Action::CloseOverview, false, InputTime::now());
+    f.niri_complete_animations();
+    for i in 6..=10u32 {
+        let by = (0., 10. * f64::from(i));
+        hand_move(&mut f, 20 + 8 * u64::from(i), 4, on_window, by);
+    }
+    hand_up(&mut f, 110, 4);
+    grace_expires(&mut f);
+    f.niri_complete_animations();
+    assert_progress(&mut f, 0.);
+}
+
 /// [`set_up_overview`] with a hidden workspace and, along the right edge, a panel that hides the
 /// windows dropped on it, like the scratchpad of the shell. Also returns a point on the panel.
 fn set_up_overview_and_scratchpad() -> (Fixture, ClientId, (f64, f64), (f64, f64)) {

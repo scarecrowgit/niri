@@ -625,6 +625,8 @@ impl ExtWorkspaceHandler for State {
             self.niri
                 .layout
                 .move_workspace_to_output_by_id(old_idx, old_output, &output);
+            // ashd: the overview shows the workspaces of both outputs.
+            self.niri.queue_redraw_all();
         }
     }
 }

@@ -4605,7 +4605,8 @@ impl State {
 
         let timestamp = Duration::from_micros(event.time().micros());
 
-        let mut handled = false;
+        // ashd: all of a swipe that began here is ours, also when a key ended its gesture.
+        let mut handled = self.niri.gesture_swipe_fingers != 0;
         // ashd: the 4-finger workspace switch follows the horizontal movement.
         let ws_delta = if self.niri.gesture_swipe_ws_horizontal {
             delta_x
@@ -4685,13 +4686,13 @@ impl State {
 
     fn on_gesture_swipe_end<I: InputBackend>(&mut self, event: I::GestureSwipeEndEvent) {
         let deciding = self.niri.gesture_swipe_3f_cumulative.take().is_some();
-        self.niri.gesture_swipe_fingers = 0;
-        let swallowed = std::mem::take(&mut self.niri.gesture_swipe_swallow);
+        let began = std::mem::take(&mut self.niri.gesture_swipe_fingers) != 0;
+        self.niri.gesture_swipe_swallow = false;
         self.niri.gesture_swipe_ws_horizontal = false;
 
-        // ashd: a 3/4-finger swipe that never moved far enough, fired a bind or does nothing
-        // was still ours.
-        let mut handled = deciding || swallowed;
+        // ashd: a 3/4-finger swipe that never moved far enough, fired a bind, does nothing or lost
+        // its gesture was still ours.
+        let mut handled = deciding || began;
         if self.gesture_resize_end() {
             handled = true;
         }

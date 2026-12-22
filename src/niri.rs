@@ -3450,8 +3450,8 @@ impl Niri {
         // Must be last since it will call queue_redraw(output) which needs things to be filled-in.
         self.reposition_outputs(Some(&output));
 
-        // ashd: workspaces may have moved here from the other outputs, which show them in the
-        // overview, also when their zoom stays the same.
+        // ashd: workspaces may have moved here from the other outputs. In the overview those have
+        // to close up, also when their zoom stays the same.
         self.queue_redraw_all();
     }
 

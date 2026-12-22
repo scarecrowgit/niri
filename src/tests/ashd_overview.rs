@@ -176,6 +176,36 @@ fn overview_zoom_redraws_when_a_bar_assigns_a_workspace_to_another_output() {
     );
 }
 
+#[test]
+fn overview_redraws_when_a_bar_assigns_a_workspace_and_the_zoom_stays() {
+    let mut f = Fixture::with_config(Config::parse_mem("animations { off; }").unwrap());
+    f.add_output(1, (1920, 1080));
+    f.add_output(2, (1920, 1080));
+    f.niri_focus_output(1);
+    let id = f.add_client();
+    for idx in 0..4 {
+        f.niri().layout.switch_workspace(idx);
+        map_window(&mut f, id, (400, 400));
+    }
+    f.niri().layout.open_overview();
+    f.niri_complete_animations();
+    f.double_roundtrip(id);
+
+    // Three rows are in sight before and after.
+    let (first, second) = (f.niri_output(1), f.niri_output(2));
+    let zoom = |f: &mut Fixture| {
+        let mon = f.niri().layout.monitor_for_output(&first).unwrap();
+        mon.overview_zoom()
+    };
+    let (frames_before, zoom_before) = (frames(&mut f, &first), zoom(&mut f));
+    let mon = f.niri().layout.monitor_for_output(&first).unwrap();
+    let ws_id = mon.active_workspace_ref().id();
+    f.niri_state().assign_workspace(ws_id, second);
+    f.double_roundtrip(id);
+    assert_eq!(zoom(&mut f), zoom_before);
+    assert!(frames(&mut f, &first) > frames_before);
+}
+
 /// Drags the focused window of the first output over the gap between two workspaces of the second
 /// one, and lets the parting there finish. Returns the window.
 fn drag_over_gap_of_second_output(f: &mut Fixture, id: ClientId) -> Window {
@@ -516,8 +546,7 @@ fn egl_overview_label_is_hidden_at_the_gap_under_a_dragged_window() {
     assert!(drawn[0].geo.loc.y < geos[2].loc.y);
     assert!(geos[2].loc.y - drawn[0].geo.loc.y < 40.);
 
-    // From front to back: the dragged window and the hint, the workspaces, the label, the
-    // backdrop.
+    // From front to back: the dragged window, the workspaces, the label, the backdrop.
     f.niri().update_render_elements(None);
     let State { backend, niri, .. } = f.niri_state();
     let render = |renderer: &mut GlesRenderer| {
