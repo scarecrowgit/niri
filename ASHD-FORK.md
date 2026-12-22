@@ -1830,7 +1830,7 @@ Touchscreen (the common movement of the fingers drives everything):
   a pointer bind (`find_pointer_bind`, current modifiers). With a bind
   `State::fire_swipe_trigger(trigger, time)` runs it once with `handle_bind` and the rest of
   the swipe is ignored. Without one `State::overview_swipe_begin` starts
-  `Layout::overview_gesture_begin` (not for a swipe down with the overview closed, because the
+  `Layout::overview_gesture_begin_with` (not for a swipe down with the overview closed, because the
   layout counts as "overview open" for the whole gesture). The touchpad then feeds it from the
   swipe updates; the touchscreen (decision: `classify_touch(peak, movement, canvas,
   mod_pinch)`, pure) enters `TouchMode::Overview` and feeds the centroid's movement. An
