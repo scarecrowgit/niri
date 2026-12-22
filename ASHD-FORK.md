@@ -1213,7 +1213,9 @@ one. With the option:
   is skipped). A move with nothing to move creates nothing.
 - An empty unnamed workspace survives while a workspace *after* it is in use: has windows, is
   named (and visible), or is the active workspace of the monitor. Only the trailing empty
-  workspaces are removed, back to the single empty workspace niri always keeps at the end.
+  workspaces are removed, back to the single empty workspace niri always keeps at the end. If
+  there is nothing but empty ones, the first of them is the one that stays (unless its mode or layout is
+  not the default), so an emptied workspace in sight in the overview does not blink.
   Closing the last window of the highest workspace (while another one is focused), or leaving
   a high empty workspace, trims back to the last used one.
 - Hidden workspaces are named, so they are never removed; they don't count as "in use" either,

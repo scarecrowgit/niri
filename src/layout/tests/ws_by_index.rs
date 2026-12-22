@@ -225,6 +225,63 @@ fn trailing_workspaces_are_trimmed_when_the_last_window_closes() {
 }
 
 #[test]
+fn first_empty_workspace_at_the_end_stays() {
+    let ids = |layout: &Layout<TestWindow>| -> Vec<_> {
+        let workspaces = monitor_for(layout, 1).workspaces.iter();
+        workspaces.map(|ws| ws.id()).collect()
+    };
+    let up_and_down = |default_mode| {
+        let mut options = by_index();
+        options.layout.default_workspace_mode = default_mode;
+        let ops = [Op::AddOutput(1), window(1), window(2)];
+        let mut layout = check_ops_with_options(options, ops);
+        // The second window goes to a workspace of its own and comes back.
+        let down = [Op::MoveWindowToWorkspaceDown(true), Op::CompleteAnimations];
+        check_ops_on_layout(&mut layout, down);
+        layout
+    };
+    let up = [Op::MoveWindowToWorkspaceUp(true), Op::CompleteAnimations];
+
+    let mut layout = up_and_down(WorkspaceMode::Strip);
+    let before = ids(&layout);
+    assert_eq!(before.len(), 3);
+    check_ops_on_layout(&mut layout, up.clone());
+    // The one that was in sight is the empty one now, the one below it is gone.
+    assert_eq!(ids(&layout), before[..2]);
+    assert_eq!(active_idx(&layout, 1), 0);
+
+    // A workspace in another mode than new ones have goes.
+    for default_mode in [WorkspaceMode::Strip, WorkspaceMode::Canvas] {
+        let mut layout = up_and_down(default_mode);
+        let before = ids(&layout);
+        check_ops_on_layout(&mut layout, [Op::ToggleWorkspaceMode]);
+        check_ops_on_layout(&mut layout, up.clone());
+        assert_eq!(ids(&layout), [before[0], before[2]]);
+    }
+}
+
+#[test]
+fn first_empty_workspace_at_the_end_belongs_to_its_output() {
+    // The workspace comes from the output that is unplugged, and stays when its window closes.
+    let ops = [
+        Op::AddOutput(1),
+        window(1),
+        Op::AddOutput(2),
+        Op::FocusOutput(2),
+        window(2),
+        Op::RemoveOutput(2),
+        Op::CloseWindow(2),
+        Op::CompleteAnimations,
+    ];
+    let mut layout = check_ops_with_options(by_index(), ops);
+    assert_eq!(monitor_for(&layout, 1).workspaces.len(), 2);
+    // The output takes back what is its own, but not the last workspace of the other one.
+    check_ops_on_layout(&mut layout, [Op::AddOutput(2)]);
+    assert_eq!(monitor_for(&layout, 1).workspaces.len(), 2);
+    assert_eq!(monitor_for(&layout, 2).workspaces.len(), 1);
+}
+
+#[test]
 fn focused_empty_workspace_keeps_the_ones_before_it() {
     let mut layout = check_ops_with_options(
         by_index(),

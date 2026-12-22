@@ -19,6 +19,7 @@
 //! monitor never has exactly two workspaces.
 
 use super::monitor::Monitor;
+use super::workspace::{OutputId, Workspace};
 use super::LayoutElement;
 
 impl<W: LayoutElement> Monitor<W> {
@@ -77,6 +78,21 @@ impl<W: LayoutElement> Monitor<W> {
     /// last used one, except the last workspace.
     pub(super) fn clean_up_workspaces_by_index(&mut self) {
         let trim_start = self.by_index_trim_start();
+        // If there are only empty ones, the first of them is as good as the last. It may be in
+        // sight in the overview, where another one would come up in its place.
+        let trailing = self.workspaces.get(trim_start..).unwrap_or_default();
+        let is_plain = |ws: &Workspace<W>| {
+            !ws.has_windows_or_name() && !ws.is_hidden() && ws.fullscreen_slot().is_none()
+        };
+        let default_mode = self.options.layout.default_workspace_mode;
+        let is_like_new =
+            |ws: &Workspace<W>| ws.mode() == default_mode && ws.layout_config().is_none();
+        if trailing.iter().all(is_plain) && trailing.first().is_some_and(is_like_new) {
+            self.workspaces.truncate(trim_start + 1);
+            // A monitor never gives its last workspace away.
+            self.workspaces[trim_start].original_outputs = vec![OutputId::new(&self.output)];
+        }
+
         let last = self.workspaces.len() - 1;
         for idx in (trim_start..last).rev() {
             if !self.workspaces[idx].has_windows_or_name() {
