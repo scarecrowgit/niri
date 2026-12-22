@@ -85,6 +85,8 @@ pub struct Monitor<W: LayoutElement> {
     pub(super) overview_progress: Option<OverviewProgress>,
     /// ashd: zoom of the fully open overview.
     pub(super) overview_target_zoom: AnimatedZoom,
+    /// ashd: that zoom changed on screen, and nobody was told to redraw the output for it yet.
+    pub(super) overview_zoom_needs_redraw: bool,
     /// Clock for driving animations.
     pub(super) clock: Clock,
     /// Configurable properties of the layout as received from the parent layout.
@@ -347,6 +349,7 @@ impl<W: LayoutElement> Monitor<W> {
             overview_open: false,
             overview_progress: None,
             overview_target_zoom: AnimatedZoom::default(), // ashd
+            overview_zoom_needs_redraw: false,             // ashd
             workspace_switch: None,
             clock,
             base_options,

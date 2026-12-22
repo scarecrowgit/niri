@@ -3445,8 +3445,8 @@ impl Niri {
         // Must be last since it will call queue_redraw(output) which needs things to be filled-in.
         self.reposition_outputs(Some(&output));
 
-        // ashd: workspaces may have moved here from the other outputs, whose overview zoom then
-        // changes.
+        // ashd: workspaces may have moved here from the other outputs, which show them in the
+        // overview, also when their zoom stays the same.
         self.queue_redraw_all();
     }
 
@@ -3537,7 +3537,8 @@ impl Niri {
             self.cancel_mru();
         }
 
-        // ashd: the workspaces moved to the other outputs, whose overview zoom then changes.
+        // ashd: the workspaces moved to the other outputs, which show them in the overview, also
+        // when their zoom stays the same.
         self.queue_redraw_all();
     }
 
@@ -4806,6 +4807,10 @@ impl Niri {
         let _span = tracy_client::span!("Niri::advance_animations");
 
         self.layout.advance_animations();
+        // ashd: from here on are_animations_ongoing() keeps the frames coming.
+        for output in self.layout.take_overview_zoom_redraws() {
+            self.queue_redraw(&output);
+        }
         self.config_error_notification.advance_animations();
         self.exit_confirm_dialog.advance_animations();
         self.screenshot_ui.advance_animations();

@@ -4,6 +4,8 @@
 //! ([`fitted_zoom`]). [`Monitor::overview_zoom`] is the zoom that is on screen: that one with the
 //! progress of opening or closing applied.
 
+use smithay::output::Output;
+
 use super::canvas::AnimatedZoom;
 use super::monitor::Monitor;
 use super::{Layout, LayoutElement};
@@ -46,6 +48,7 @@ impl<W: LayoutElement> Monitor<W> {
             let config = self.options.animations.overview_open_close.0;
             self.overview_target_zoom
                 .animate_to(target, self.clock.clone(), config);
+            self.overview_zoom_needs_redraw = true;
         }
     }
 }
@@ -71,6 +74,16 @@ impl<W: LayoutElement> Layout<W> {
         for mon in self.monitors_mut() {
             mon.overview_target_zoom.advance();
         }
+    }
+
+    /// Outputs whose overview zoom started to change since the last call. What changed it may have
+    /// happened on another output, so they need a redraw for the change to show.
+    pub fn take_overview_zoom_redraws(&mut self) -> Vec<Output> {
+        self.monitors_mut()
+            .filter_map(|mon| {
+                std::mem::take(&mut mon.overview_zoom_needs_redraw).then(|| mon.output().clone())
+            })
+            .collect()
     }
 
     /// Overview zoom of the monitor that the interactively moved window is over; 1 if no window

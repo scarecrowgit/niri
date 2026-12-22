@@ -2154,5 +2154,5 @@ the zoom on screen; there is no `Layout::overview_zoom` any more.
 | `src/layout/mod.rs` | `compute_overview_zoom` takes the monitor's zoom; refresh when opening and in `advance_animations`; callers use the zoom of the monitor they are about |
 | `src/layout/canvas.rs` | `AnimatedZoom` (was `MoveZoom`), `animate_to` |
 | `src/layout/scrolling.rs` | `strip_width` |
-| `src/niri.rs` | an added or removed output redraws the other ones, or their zoom animation would wait for the next redraw |
+| `src/niri.rs` | `advance_animations` redraws the outputs whose zoom started to change (`Layout::take_overview_zoom_redraws`): what changed it may have happened on another output. An added or removed output redraws the other ones, which show other workspaces even if their zoom stays |
 | `src/layout/tests/overview.rs`, `src/tests/ashd_overview.rs` (new) | tests (`cargo test -p niri zoom_fits`, `overview_zoom`) |
