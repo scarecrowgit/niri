@@ -1,6 +1,7 @@
 //! ashd: the overview together with the rest of niri.
 
 use niri_config::Config;
+use smithay::desktop::Window;
 use smithay::output::Output;
 use wayland_client::protocol::wl_surface::WlSurface;
 
@@ -150,4 +151,73 @@ fn overview_zoom_redraws_when_a_bar_assigns_a_workspace_to_another_output() {
             f.niri_state().assign_workspace(ws_id, second);
         },
     );
+}
+
+/// Drags the focused window of the first output over the gap between two workspaces of the second
+/// one, and lets the parting there finish. Returns the window.
+fn drag_over_gap_of_second_output(f: &mut Fixture, id: ClientId) -> Window {
+    let window = f.niri().layout.focus().unwrap().window.clone();
+    drag_to_second_output(f, id);
+    let second = f.niri_output(2);
+    let layout = &mut f.niri().layout;
+    let mon = layout.monitor_for_output(&second).unwrap();
+    let first_ws = mon.workspaces_render_geo().next().unwrap();
+    let below = (960., first_ws.loc.y + first_ws.size.h + 5.).into();
+    layout.interactive_move_update(&window, (0., 0.).into(), second, below);
+    f.niri().advance_animations();
+    f.niri_complete_animations();
+    window
+}
+
+/// How far the workspaces of the second output are from where they are without a parting.
+fn second_output_parting(f: &mut Fixture) -> f64 {
+    let second = f.niri_output(2);
+    let mon = f.niri().layout.monitor_for_output(&second).unwrap();
+    let geo = mon.workspaces_render_geo().next().unwrap();
+    (geo.loc.y - (1080. - geo.size.h) / 2.).abs()
+}
+
+#[test]
+fn parting_redraws_the_output_the_dragged_window_left() {
+    for config in ["", "animations { off; }"] {
+        let (mut f, id, _) = set_up_wide_strip(config);
+        let window = drag_over_gap_of_second_output(&mut f, id);
+        assert!(second_output_parting(&mut f) > 10.);
+
+        let (first, second) = (f.niri_output(1), f.niri_output(2));
+        is_redraw_queued(f.niri(), &second);
+        let layout = &mut f.niri().layout;
+        let pos = (960., 540.).into();
+        layout.interactive_move_update(&window, (0., 0.).into(), first, pos);
+        f.niri().advance_animations();
+        assert!(is_redraw_queued(f.niri(), &second), "config {config:?}");
+        f.niri_complete_animations();
+        assert!(second_output_parting(&mut f) < 2.);
+    }
+}
+
+#[test]
+fn parting_redraws_and_closes_when_the_client_closes_the_dragged_window() {
+    for config in ["", "animations { off; }"] {
+        for unmap in [false, true] {
+            let (mut f, id, surface) = set_up_wide_strip(config);
+            drag_over_gap_of_second_output(&mut f, id);
+            assert!(second_output_parting(&mut f) > 10.);
+
+            let second = f.niri_output(2);
+            let frames_before = frames(&mut f, &second);
+            let window = f.client(id).window(&surface);
+            if unmap {
+                window.attach_null();
+                window.commit();
+            } else {
+                window.xdg_toplevel.destroy();
+                window.xdg_surface.destroy();
+            }
+            f.double_roundtrip(id);
+            assert!(frames(&mut f, &second) > frames_before);
+            f.niri_complete_animations();
+            assert!(second_output_parting(&mut f) < 2.);
+        }
+    }
 }

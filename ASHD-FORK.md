@@ -2154,5 +2154,43 @@ the zoom on screen; there is no `Layout::overview_zoom` any more.
 | `src/layout/mod.rs` | `compute_overview_zoom` takes the monitor's zoom; refresh when opening and in `advance_animations`; callers use the zoom of the monitor they are about |
 | `src/layout/canvas.rs` | `AnimatedZoom` (was `MoveZoom`), `animate_to` |
 | `src/layout/scrolling.rs` | `strip_width` |
-| `src/niri.rs` | `advance_animations` redraws the outputs whose zoom started to change (`Layout::take_overview_zoom_redraws`): what changed it may have happened on another output. An added or removed output redraws the other ones, which show other workspaces even if their zoom stays |
+| `src/niri.rs` | `advance_animations` redraws the outputs whose zoom started to change (`Layout::take_overview_redraws`): what changed it may have happened on another output. An added or removed output redraws the other ones, which show other workspaces even if their zoom stays |
 | `src/layout/tests/overview.rs`, `src/tests/ashd_overview.rs` (new) | tests (`cargo test -p niri zoom_fits`, `overview_zoom`) |
+
+### Neighbours part around the drop place
+
+While a window is dragged in the open overview, the neighbours of the place where it would land move
+apart, and the insert hint fills the room:
+
+- Over a gap between workspaces, where a drop makes a new one, the workspaces above go up and the
+  ones below go down, `WS_PART` (0.2) of their height further apart in total. Above the first and
+  below the last one only one side has something to move. Everything of a workspace moves with it,
+  and hit tests go by what is drawn: the gap only grows around the pointer, so its answer stays.
+- Over an insert position for a new column, the columns on each side move `COLUMN_PART` (150
+  workspace px) away; at the ends of the strip there is only one side. Only the drawing moves, the
+  insert positions stay where they were. Dropping into a column, a floating window, a canvas and a
+  drag outside the overview part nothing, and neither does a window over the scratchpad panel (a
+  drop there hides it).
+- From one gap to another the first one closes while the second one opens. All of it moves with the
+  `window-movement` animation; `off` makes it immediate.
+- After a drop everything goes from where it was drawn to its new place. For that, workspaces
+  now move there instead of jumping when a drop in the overview adds one between them, and also when
+  an emptied one is cleaned up. The new workspace comes out of the middle of the gap.
+- If the overview closes during a drag, the partings of workspaces shrink with its progress, so the
+  normal screen has none.
+
+The state follows the insert hint, which `Layout::advance_animations` now updates for all outputs.
+An output whose neighbours start to move is redrawn even if the dragged window has left it.
+
+Known limits: moving a column with a key across the open gap in the middle of a drag makes it change
+sides at once; a workspace that goes away in the overview because its last window was closed (not
+dragged) may still jump as upstream.
+
+| File | Change |
+| --- | --- |
+| `src/layout/overview_ext.rs` | `Parting`, `Partings`; `Monitor`: `update_partings`, `workspace_offsets`, `animate_workspace_moves`; `Layout`: `update_partings`, `set_interactive_move_captured`, `take_overview_redraws` |
+| `src/layout/monitor.rs` | `workspace_partings` and `workspace_moves`, which count in the ongoing animations; `workspaces_render_geo` adds the offsets; `insert_hint_between`; clean-up after a workspace switch is animated; `insert_position` works with all workspaces off screen |
+| `src/layout/scrolling.rs` | `part_columns`; render positions, view rects and the insert hint area add the offsets |
+| `src/layout/mod.rs` | updates the partings in `advance_animations`; animates the workspace that a drop adds |
+| `src/niri.rs` | tells the layout when the pointer is over the scratchpad panel |
+| `src/layout/tests/overview.rs`, `src/tests/ashd_overview.rs` | tests (`cargo test -p niri overview`) |

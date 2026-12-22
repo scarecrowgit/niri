@@ -1,8 +1,11 @@
-//! ashd: the overview zoom that fits the workspaces and strips of its monitor.
+//! ashd: the overview zoom that fits the workspaces and strips of its monitor, and the neighbours
+//! that part around the place where a dragged window would be dropped.
 
 use approx::assert_abs_diff_eq;
 use niri_config::animations::{Curve, EasingParams, Kind};
 
+use super::monitor::{InsertPosition, InsertWorkspace};
+use super::overview_ext::{COLUMN_PART, WS_PART};
 use super::*;
 
 /// The zoom at which two and three workspaces fill the height (each with its gap, 0.1 of it).
@@ -20,6 +23,8 @@ fn options() -> Options {
     let mut options = Options::default();
     options.animations.overview_open_close.0.kind = linear;
     options.animations.workspace_switch.0.kind = linear;
+    options.animations.window_movement.0.kind = linear;
+    options.animations.horizontal_view_movement.0.kind = linear;
     options
 }
 
@@ -459,4 +464,703 @@ fn overview_zoom_change_does_not_jump_while_closing_to_a_workspace() {
         last = y;
     }
     assert_eq!(last, 0.);
+}
+
+fn advance(layout: &mut Layout<TestWindow>, msec_delta: i32) {
+    check_ops_on_layout(layout, [Op::AdvanceAnimations { msec_delta }]);
+}
+
+fn finish_animations(layout: &mut Layout<TestWindow>) {
+    check_ops_on_layout(layout, [Op::CompleteAnimations]);
+}
+
+/// Three workspaces with a window each (1, 2, 3) and the empty one on output 1, with the overview
+/// open.
+fn three_workspaces(options: Options) -> Layout<TestWindow> {
+    let mut layout = check_ops_with_options(options, output_with_windows(1, [1, 2, 3]));
+    check_ops_on_layout(&mut layout, [Op::ToggleOverview, Op::CompleteAnimations]);
+    layout
+}
+
+/// A strip of three windows (1, 2, 3) on the first workspace, two others (4, 5) on the second one,
+/// with the overview open.
+fn strip_of_three(options: Options) -> Layout<TestWindow> {
+    let mut ops = vec![Op::AddOutput(1), window(1), window(2), window(3)];
+    ops.extend([
+        Op::FocusWorkspaceDown,
+        window(4),
+        window(5),
+        Op::FocusWorkspace(0),
+        Op::CompleteAnimations,
+        Op::ToggleOverview,
+        Op::CompleteAnimations,
+    ]);
+    check_ops_with_options(options, ops)
+}
+
+/// Starts to drag a window of output 1 and takes it to `to` there.
+fn drag(layout: &mut Layout<TestWindow>, id: usize, to: Point<f64, Logical>) {
+    let from = window_center(layout, 1, id);
+    check_ops_on_layout(layout, [drag_begin(1, id, from), drag_to(1, id, to)]);
+    assert!(layout.interactive_move.as_ref().unwrap().moving().is_some());
+}
+
+/// Tops of the workspaces of output 1, and where the one after the last would be.
+fn ws_tops(layout: &Layout<TestWindow>) -> Vec<f64> {
+    let geo = monitor(layout, 1).workspaces_render_geo();
+    geo.map(|geo| geo.loc.y).collect()
+}
+
+fn ws_height(layout: &Layout<TestWindow>) -> f64 {
+    let mut geo = monitor(layout, 1).workspaces_render_geo();
+    geo.next().unwrap().size.h
+}
+
+/// The middle of the gap above a workspace of output 1 that has one above it.
+fn ws_gap(layout: &Layout<TestWindow>, idx: usize) -> Point<f64, Logical> {
+    let tops = ws_tops(layout);
+    let top = tops[idx - 1] + ws_height(layout);
+    Point::from((640., (top + tops[idx]) / 2.))
+}
+
+fn insert_workspace(layout: &Layout<TestWindow>, pos: Point<f64, Logical>) -> InsertWorkspace {
+    monitor(layout, 1).insert_position(pos).0
+}
+
+/// X of the tiles 1, 2 and 3 of the first workspace in its own pixels, as drawn.
+fn column_xs(layout: &Layout<TestWindow>) -> [f64; 3] {
+    let ws = &monitor(layout, 1).workspaces[0];
+    [1, 2, 3].map(|id| {
+        let mut tiles = ws.tiles_with_render_positions();
+        let (_, pos, _) = tiles.find(|(t, _, _)| *t.window().id() == id).unwrap();
+        pos.x
+    })
+}
+
+/// A point over the left (or right, for 3) edge of the column `idx` of the first workspace: in
+/// workspace pixels and on the output.
+fn column_gap(
+    layout: &Layout<TestWindow>,
+    idx: usize,
+) -> (Point<f64, Logical>, Point<f64, Logical>) {
+    let mon = monitor(layout, 1);
+    let xs = column_xs(layout);
+    let width = xs[1] - xs[0];
+    let gaps = layout.options.layout.gaps;
+    let pos = Point::from((xs[0] + width * idx as f64 - gaps / 2., 100.));
+    let geo = mon.workspaces_render_geo().next().unwrap();
+    (pos, geo.loc + pos.upscale(mon.overview_zoom()))
+}
+
+fn insert_column(layout: &Layout<TestWindow>, pos: Point<f64, Logical>) -> InsertPosition {
+    monitor(layout, 1).workspaces[0].scrolling_insert_position(pos)
+}
+
+#[track_caller]
+fn assert_moved(now: &[f64], before: &[f64], by: &[f64]) {
+    for ((now, before), by) in now.iter().zip(before).zip(by) {
+        // They are rounded to pixels.
+        assert_abs_diff_eq!(now - before, by, epsilon = 1.);
+    }
+}
+
+#[test]
+fn workspaces_part_at_the_gap() {
+    let mut layout = three_workspaces(options());
+    let before = ws_tops(&layout);
+    let half = ws_height(&layout) * WS_PART / 2.;
+
+    let gap = ws_gap(&layout, 1);
+    drag(&mut layout, 2, gap);
+    assert_eq!(insert_workspace(&layout, gap), InsertWorkspace::NewAt(1));
+    advance(&mut layout, 0);
+    assert_eq!(ws_tops(&layout), before);
+
+    advance(&mut layout, 500);
+    let (q, h) = (half / 2., half);
+    assert_moved(&ws_tops(&layout), &before, &[-q, q, q, q, q]);
+    assert!(monitor(&layout, 1).are_animations_ongoing());
+    finish_animations(&mut layout);
+    assert_moved(&ws_tops(&layout), &before, &[-h, h, h, h, h]);
+    assert!(!monitor(&layout, 1).are_animations_ongoing());
+    assert_eq!(insert_workspace(&layout, gap), InsertWorkspace::NewAt(1));
+
+    // The highlight fills the opened gap.
+    let hint = monitor(&layout, 1).insert_hint_between(1);
+    let tops = ws_tops(&layout);
+    let (top, bottom) = (tops[0] + ws_height(&layout), tops[1]);
+    let margin = hint.loc.y - top;
+    assert!(margin > 0. && margin < 5., "{margin}");
+    assert_abs_diff_eq!(bottom - (hint.loc.y + hint.size.h), margin, epsilon = 1.);
+}
+
+#[test]
+fn workspaces_part_above_the_first_and_below_the_last() {
+    let mut layout = three_workspaces(options());
+    let before = ws_tops(&layout);
+    let h = ws_height(&layout) * WS_PART / 2.;
+
+    let above = Point::from((640., before[0] - 10.));
+    drag(&mut layout, 2, above);
+    advance(&mut layout, 0);
+    finish_animations(&mut layout);
+    assert_moved(&ws_tops(&layout), &before, &[h; 5]);
+    assert_eq!(insert_workspace(&layout, above), InsertWorkspace::NewAt(0));
+    let hint = monitor(&layout, 1).insert_hint_between(0);
+    assert!(hint.loc.y < above.y && above.y < hint.loc.y + hint.size.h);
+
+    // Scroll to the last workspace, with the window over nothing that parts.
+    let layout = &mut three_workspaces(options());
+    check_ops_on_layout(layout, [Op::FocusWorkspace(3), Op::CompleteAnimations]);
+    let before = ws_tops(layout);
+    let below = Point::from((640., before[3] + ws_height(layout) + 10.));
+    drag(layout, 3, below);
+    advance(layout, 0);
+    finish_animations(layout);
+    assert_moved(&ws_tops(layout), &before, &[-h, -h, -h, -h, h]);
+    assert_eq!(insert_workspace(layout, below), InsertWorkspace::NewAt(4));
+    let hint = monitor(layout, 1).insert_hint_between(4);
+    assert!(hint.loc.y < below.y && below.y < hint.loc.y + hint.size.h);
+}
+
+#[test]
+fn columns_part_at_the_insert_position() {
+    let mut layout = strip_of_three(options());
+    let before = column_xs(&layout);
+    let (pos, on_output) = column_gap(&layout, 1);
+    assert_eq!(insert_column(&layout, pos), InsertPosition::NewColumn(1));
+    let ws = |layout: &Layout<TestWindow>| {
+        let tops = ws_tops(layout);
+        (tops[1] - tops[0], tops[0])
+    };
+    let ws_before = ws(&layout);
+
+    drag(&mut layout, 4, on_output);
+    advance(&mut layout, 0);
+    assert_eq!(column_xs(&layout), before);
+    advance(&mut layout, 500);
+    let (q, p) = (COLUMN_PART / 2., COLUMN_PART);
+    assert_moved(&column_xs(&layout), &before, &[-q, q, q]);
+    assert!(monitor(&layout, 1).are_animations_ongoing());
+    finish_animations(&mut layout);
+    assert_moved(&column_xs(&layout), &before, &[-p, p, p]);
+    assert!(!monitor(&layout, 1).are_animations_ongoing());
+    assert_eq!(insert_column(&layout, pos), InsertPosition::NewColumn(1));
+    assert_eq!(ws(&layout), ws_before);
+
+    // The highlight is in the gap.
+    let scrolling = monitor(&layout, 1).workspaces[0].scrolling();
+    let hint = |idx| {
+        let area = scrolling.insert_hint_area(InsertPosition::NewColumn(idx));
+        area.unwrap()
+    };
+    assert_abs_diff_eq!(hint(1).loc.x + hint(1).size.w / 2., pos.x, epsilon = 1.);
+}
+
+#[test]
+fn columns_part_at_the_ends_of_the_strip() {
+    for (idx, by, side) in [(0, COLUMN_PART, 1.), (3, -COLUMN_PART, -1.)] {
+        let mut layout = strip_of_three(options());
+        let before = column_xs(&layout);
+        let (pos, on_output) = column_gap(&layout, idx);
+        let ws = &monitor(&layout, 1).workspaces[0];
+        let position = InsertPosition::NewColumn(idx);
+        let hint_before = ws.insert_hint_area(position).unwrap().loc.x;
+
+        drag(&mut layout, 4, on_output);
+        advance(&mut layout, 0);
+        finish_animations(&mut layout);
+        assert_moved(&column_xs(&layout), &before, &[by; 3]);
+        assert_eq!(insert_column(&layout, pos), position);
+
+        // The highlight keeps its distance to the column next to it.
+        let ws = &monitor(&layout, 1).workspaces[0];
+        let hint = ws.insert_hint_area(position).unwrap().loc.x;
+        assert_abs_diff_eq!(hint - hint_before, side * COLUMN_PART, epsilon = 1.);
+    }
+}
+
+#[test]
+fn only_a_new_column_parts_columns() {
+    // Into a column.
+    let mut layout = strip_of_three(options());
+    let before = column_xs(&layout);
+    let to = window_center(&layout, 1, 2) - Point::from((0., 100. * THREE_ROWS));
+    drag(&mut layout, 4, to);
+    advance(&mut layout, 0);
+    finish_animations(&mut layout);
+    let hint = monitor(&layout, 1).insert_hint.as_ref().unwrap();
+    assert_eq!(hint.position, InsertPosition::InColumn(1, 0));
+    assert_eq!(column_xs(&layout), before);
+
+    // A floating window.
+    let mut layout = strip_of_three(options());
+    check_ops_on_layout(
+        &mut layout,
+        [
+            Op::ToggleWindowFloating { id: Some(4) },
+            Op::CompleteAnimations,
+        ],
+    );
+    let (_, on_output) = column_gap(&layout, 1);
+    drag(&mut layout, 4, on_output);
+    advance(&mut layout, 0);
+    finish_animations(&mut layout);
+    assert_eq!(column_xs(&layout), before);
+
+    // Onto a canvas.
+    let mut layout = strip_of_three(options());
+    check_ops_on_layout(
+        &mut layout,
+        [Op::ToggleWorkspaceMode, Op::CompleteAnimations],
+    );
+    let before = column_xs(&layout);
+    drag(&mut layout, 4, on_output);
+    advance(&mut layout, 0);
+    finish_animations(&mut layout);
+    assert_eq!(column_xs(&layout), before);
+}
+
+#[test]
+fn nothing_parts_outside_the_overview() {
+    let mut layout = strip_of_three(options());
+    check_ops_on_layout(&mut layout, [Op::ToggleOverview, Op::CompleteAnimations]);
+    let before = column_xs(&layout);
+    let from = window_center(&layout, 1, 3);
+    check_ops_on_layout(
+        &mut layout,
+        [
+            drag_begin(1, 3, from),
+            drag_to(1, 3, (before[1] - 8., 100.).into()),
+            Op::AdvanceAnimations { msec_delta: 0 },
+            Op::CompleteAnimations,
+            Op::UpdateRenderElements,
+        ],
+    );
+    let hint = monitor(&layout, 1).insert_hint.as_ref().unwrap();
+    assert_eq!(hint.position, InsertPosition::NewColumn(1));
+    let ws = &monitor(&layout, 1).workspaces[0];
+    let xs = ws.tiles_with_render_positions().map(|(_, pos, _)| pos.x);
+    for x in xs {
+        assert!(before[..2].contains(&x), "{x}, {before:?}");
+    }
+}
+
+#[test]
+fn closing_the_overview_closes_the_parting() {
+    let mut layout = three_workspaces(options());
+    let gap = ws_gap(&layout, 1);
+    drag(&mut layout, 2, gap);
+    advance(&mut layout, 0);
+    finish_animations(&mut layout);
+
+    let mut last = ws_tops(&layout);
+    check_ops_on_layout(&mut layout, [Op::ToggleOverview]);
+    for _ in 0..110 {
+        advance(&mut layout, 10);
+        let now = ws_tops(&layout);
+        assert!((now[0] - last[0]).abs() < 20., "{now:?} after {last:?}");
+        last = now;
+    }
+    assert_eq!(last[0], 0.);
+    assert_eq!(last[1], 792.);
+}
+
+#[test]
+fn parting_closes_when_the_drag_ends() {
+    let mut layout = three_workspaces(options());
+    let before = ws_tops(&layout);
+    let h = ws_height(&layout) * WS_PART / 2.;
+    let gap = ws_gap(&layout, 1);
+    for end in [
+        // The dragged window closes, or has moved over a workspace.
+        Op::CloseWindow(1),
+        drag_to(1, 1, window_center(&layout, 1, 2)),
+    ] {
+        let mut layout = three_workspaces(options());
+        drag(&mut layout, 1, gap);
+        advance(&mut layout, 0);
+        finish_animations(&mut layout);
+        assert_moved(&ws_tops(&layout), &before, &[-h, h, h, h, h]);
+
+        check_ops_on_layout(&mut layout, [end]);
+        advance(&mut layout, 0);
+        assert_moved(&ws_tops(&layout), &before, &[-h, h, h, h, h]);
+        advance(&mut layout, 500);
+        assert_moved(&ws_tops(&layout)[..1], &before, &[-h / 2.]);
+        advance(&mut layout, 500);
+        assert_eq!(ws_tops(&layout), before);
+    }
+
+    // A drop: the new workspace is in the row with the others.
+    drag(&mut layout, 2, gap);
+    advance(&mut layout, 0);
+    finish_animations(&mut layout);
+    check_ops_on_layout(&mut layout, [Op::InteractiveMoveEnd { window: 2 }]);
+    for _ in 0..21 {
+        advance(&mut layout, 100);
+    }
+    let row = before[1] - before[0];
+    for tops in ws_tops(&layout).windows(2) {
+        assert_abs_diff_eq!(tops[1] - tops[0], row, epsilon = 1.);
+    }
+    assert!(!layout.are_animations_ongoing(None));
+
+    // Columns.
+    for end in [Op::CloseWindow(4), Op::InteractiveMoveEnd { window: 4 }] {
+        let mut layout = strip_of_three(options());
+        let before = column_xs(&layout);
+        let (_, on_output) = column_gap(&layout, 1);
+        drag(&mut layout, 4, on_output);
+        advance(&mut layout, 0);
+        finish_animations(&mut layout);
+        assert_abs_diff_eq!(column_xs(&layout)[2] - before[2], COLUMN_PART, epsilon = 1.);
+        check_ops_on_layout(&mut layout, [end.clone()]);
+        for _ in 0..21 {
+            advance(&mut layout, 100);
+        }
+        let xs = column_xs(&layout);
+        let width = before[1] - before[0];
+        if matches!(end, Op::CloseWindow(_)) {
+            assert_eq!(xs, before);
+        } else {
+            // The dropped one is between the first two.
+            assert_abs_diff_eq!(xs[1] - xs[0], 2. * width, epsilon = 1.);
+            assert_abs_diff_eq!(xs[2] - xs[1], width, epsilon = 1.);
+        }
+        assert!(!layout.are_animations_ongoing(None));
+    }
+}
+
+#[test]
+fn parting_applies_at_once_without_animations() {
+    let mut options = options();
+    options.animations.window_movement.0.off = true;
+
+    let mut layout = three_workspaces(options.clone());
+    let before = ws_tops(&layout);
+    let h = ws_height(&layout) * WS_PART / 2.;
+    let gap = ws_gap(&layout, 1);
+    drag(&mut layout, 2, gap);
+    advance(&mut layout, 0);
+    assert_moved(&ws_tops(&layout), &before, &[-h, h, h, h, h]);
+    check_ops_on_layout(&mut layout, [Op::CloseWindow(2)]);
+    advance(&mut layout, 0);
+    assert_eq!(ws_tops(&layout), before);
+
+    let mut layout = strip_of_three(options);
+    let before = column_xs(&layout);
+    let (_, on_output) = column_gap(&layout, 1);
+    drag(&mut layout, 4, on_output);
+    advance(&mut layout, 0);
+    let p = COLUMN_PART;
+    assert_moved(&column_xs(&layout), &before, &[-p, p, p]);
+}
+
+/// The options with springs, as they are by default.
+fn springs() -> Options {
+    Options::default()
+}
+
+#[test]
+fn parting_does_not_flip_the_drop_place_of_a_pointer_at_rest() {
+    for options in [options(), springs()] {
+        // From the first workspace to the third one, away from the edges that scroll.
+        for y in 240..=660 {
+            let mut layout = three_workspaces(options.clone());
+            let pos = Point::from((640., f64::from(y)));
+            drag(&mut layout, 2, pos);
+            let place = insert_workspace(&layout, pos);
+            for frame in 0..130 {
+                advance(&mut layout, 10);
+                assert_eq!(
+                    insert_workspace(&layout, pos),
+                    place,
+                    "y {y}, frame {frame}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn parting_does_not_flip_the_drop_place_of_a_slow_pointer() {
+    for options in [options(), springs()] {
+        // How long the pointer stays at every pixel: from the parting following it at once to the
+        // parting being far behind.
+        for msec_delta in [3, 20, 300] {
+            let mut layout = three_workspaces(options.clone());
+            let from = window_center(&layout, 1, 1);
+            drag(&mut layout, 1, from);
+
+            // From the first workspace across the gap to the second one, and back.
+            let bottom = window_center(&layout, 1, 2).y as i32;
+            let down = from.y as i32..=bottom;
+            let mut places = vec![insert_workspace(&layout, from)];
+            for y in down.clone().chain(down.rev()) {
+                let pos = Point::from((640., f64::from(y)));
+                check_ops_on_layout(&mut layout, [drag_to(1, 1, pos)]);
+                for _ in 0..3 {
+                    let place = insert_workspace(&layout, pos);
+                    if places.last() != Some(&place) {
+                        places.push(place);
+                    }
+                    advance(&mut layout, msec_delta);
+                }
+            }
+
+            let mon = monitor(&layout, 1);
+            let ws = |idx: usize| InsertWorkspace::Existing(mon.workspaces[idx].id());
+            let gap = InsertWorkspace::NewAt(1);
+            assert_eq!(places, [ws(0), gap, ws(1), gap, ws(0)]);
+        }
+    }
+}
+
+#[test]
+fn parting_moves_from_gap_to_gap_without_a_jump() {
+    // Between workspaces, with the second one in the middle.
+    let mut layout = three_workspaces(options());
+    check_ops_on_layout(&mut layout, [Op::FocusWorkspace(1), Op::CompleteAnimations]);
+    let before = ws_tops(&layout);
+    let h = ws_height(&layout) * WS_PART / 2.;
+    let (first, second) = (ws_gap(&layout, 1), ws_gap(&layout, 2));
+    drag(&mut layout, 2, first);
+    advance(&mut layout, 0);
+    finish_animations(&mut layout);
+    // The second gap is where the first one has pushed it.
+    let second = second + Point::from((0., h));
+    check_ops_on_layout(&mut layout, [drag_to(1, 2, second)]);
+    advance(&mut layout, 0);
+    assert_moved(&ws_tops(&layout), &before, &[-h, h, h, h, h]);
+    advance(&mut layout, 500);
+    assert_moved(&ws_tops(&layout), &before, &[-h, 0., h, h, h]);
+    // Back half way.
+    check_ops_on_layout(&mut layout, [drag_to(1, 2, first)]);
+    advance(&mut layout, 0);
+    assert_moved(&ws_tops(&layout), &before, &[-h, 0., h, h, h]);
+    advance(&mut layout, 500);
+    assert_moved(&ws_tops(&layout), &before, &[-h, h / 2., h, h, h]);
+    advance(&mut layout, 500);
+    assert_moved(&ws_tops(&layout), &before, &[-h, h, h, h, h]);
+
+    // Between columns.
+    let mut layout = strip_of_three(options());
+    let before = column_xs(&layout);
+    let (_, first) = column_gap(&layout, 1);
+    let (_, second) = column_gap(&layout, 2);
+    let p = COLUMN_PART;
+    drag(&mut layout, 4, first);
+    advance(&mut layout, 0);
+    finish_animations(&mut layout);
+    check_ops_on_layout(&mut layout, [drag_to(1, 4, second)]);
+    advance(&mut layout, 0);
+    assert_moved(&column_xs(&layout), &before, &[-p, p, p]);
+    advance(&mut layout, 500);
+    assert_moved(&column_xs(&layout), &before, &[-p, 0., p]);
+    advance(&mut layout, 500);
+    assert_moved(&column_xs(&layout), &before, &[-p, -p, p]);
+}
+
+/// Checks that values get from the first to the last ones without turning back and in small steps.
+#[track_caller]
+fn assert_smooth(frames: &[Vec<f64>], max_step: f64) {
+    for idx in 0..frames[0].len() {
+        let values: Vec<f64> = frames.iter().map(|frame| frame[idx]).collect();
+        let direction = (values[values.len() - 1] - values[0]).signum();
+        for (frame, pair) in values.windows(2).enumerate() {
+            let step = pair[1] - pair[0];
+            assert!(
+                step.abs() <= max_step && step * direction >= -1.,
+                "value {idx}: {} to {} at frame {frame}; from {} to {}",
+                pair[0],
+                pair[1],
+                values[0],
+                values[values.len() - 1],
+            );
+        }
+    }
+}
+
+/// The centers of windows on output 1 where they are drawn, x and y.
+fn centers(layout: &Layout<TestWindow>, ids: &[usize]) -> Vec<f64> {
+    let centers = ids.iter().map(|id| window_center(layout, 1, *id));
+    centers.flat_map(|pos| [pos.x, pos.y]).collect()
+}
+
+/// Linear animations and springs, with the longest way in pixels that something may go in 10 ms.
+fn smooth_options() -> [(Options, f64); 2] {
+    // A row of 241 px goes at most this far with the default spring.
+    [(options(), 5.), (springs(), 30.)]
+}
+
+#[test]
+fn neighbours_do_not_jump_on_a_drop_between_workspaces() {
+    for (options, max_step) in smooth_options() {
+        // Where the active workspace is decides which side makes room for the new one.
+        for (active, gap_idx) in [(0, 0), (0, 1), (1, 1), (1, 2)] {
+            let mut ops = vec![Op::AddOutput(1)];
+            for id in 1..=4 {
+                ops.extend([window(id), Op::FocusWorkspaceDown]);
+            }
+            // Window 5 is dragged and leaves window 1 behind.
+            ops.extend([
+                Op::FocusWorkspace(0),
+                window(5),
+                Op::FocusWorkspace(active),
+                Op::ToggleOverview,
+                Op::CompleteAnimations,
+            ]);
+            let mut layout = check_ops_with_options(options.clone(), ops);
+
+            let gap = if gap_idx == 0 {
+                Point::from((640., ws_tops(&layout)[0] - 10.))
+            } else {
+                ws_gap(&layout, gap_idx)
+            };
+            drag(&mut layout, 5, gap);
+            advance(&mut layout, 0);
+            finish_animations(&mut layout);
+
+            // The last ones may be off screen, but they have a position.
+            let position = |layout: &Layout<TestWindow>| {
+                let mon = monitor(layout, 1);
+                let geo = mon.workspaces_with_render_geo_cull(false);
+                let tops =
+                    geo.map(|(ws, geo)| (ws.windows().next().map(|win| *win.id()), geo.loc.y));
+                let tops: Vec<_> = tops.collect();
+                let top = |id| tops.iter().find(|(win, _)| *win == Some(id)).unwrap().1;
+                [1, 2, 3, 4].map(top).to_vec()
+            };
+            let mut frames = vec![position(&layout)];
+            let mut dropped = vec![vec![gap.x, gap.y]];
+
+            check_ops_on_layout(&mut layout, [Op::InteractiveMoveEnd { window: 5 }]);
+            // The event loop does this before it draws or reads the clock again.
+            advance(&mut layout, 0);
+            assert_eq!(monitor(&layout, 1).workspaces.len(), 6);
+            for _ in 0..210 {
+                frames.push(position(&layout));
+                dropped.push(centers(&layout, &[5]));
+                advance(&mut layout, 10);
+            }
+            assert_smooth(&frames, max_step);
+            assert_smooth(&dropped, max_step);
+            assert!(!layout.are_animations_ongoing(None));
+        }
+    }
+}
+
+#[test]
+fn neighbours_do_not_jump_when_the_emptied_workspace_goes_away() {
+    let mut layout = three_workspaces(options());
+    let gap = ws_gap(&layout, 1);
+    // The workspace of window 2 stays behind empty.
+    drag(&mut layout, 2, gap);
+    advance(&mut layout, 0);
+    finish_animations(&mut layout);
+
+    let position = |layout: &Layout<TestWindow>| {
+        let mon = monitor(layout, 1);
+        let geo = mon.workspaces_with_render_geo_cull(false);
+        let has_3 = |ws: &Workspace<TestWindow>| ws.has_window(&3);
+        let mut tops = geo.filter(|(ws, _)| has_3(ws)).map(|(_, geo)| geo.loc.y);
+        tops.next().unwrap()
+    };
+    let mut last = position(&layout);
+    check_ops_on_layout(&mut layout, [Op::InteractiveMoveEnd { window: 2 }]);
+    for frame in 0..310 {
+        let now = position(&layout);
+        assert!((now - last).abs() <= 5., "{last} to {now}, frame {frame}");
+        last = now;
+        advance(&mut layout, 10);
+    }
+    // Window 1, 2, 3 and the empty workspace.
+    assert_eq!(monitor(&layout, 1).workspaces.len(), 4);
+    assert!(!layout.are_animations_ongoing(None));
+}
+
+#[test]
+fn neighbours_do_not_jump_on_a_drop_between_columns() {
+    for (options, max_step) in smooth_options() {
+        for idx in 0..=3 {
+            let mut layout = strip_of_three(options.clone());
+            let (_, on_output) = column_gap(&layout, idx);
+            drag(&mut layout, 4, on_output);
+            advance(&mut layout, 0);
+            finish_animations(&mut layout);
+
+            let mut frames = vec![column_xs(&layout).to_vec()];
+            let mut dropped = vec![vec![on_output.x, on_output.y]];
+            check_ops_on_layout(&mut layout, [Op::InteractiveMoveEnd { window: 4 }]);
+            // The event loop does this before it draws or reads the clock again.
+            advance(&mut layout, 0);
+            for _ in 0..110 {
+                frames.push(column_xs(&layout).to_vec());
+                dropped.push(centers(&layout, &[4]));
+                advance(&mut layout, 10);
+            }
+            assert_smooth(&frames, max_step);
+            assert_smooth(&dropped, max_step);
+        }
+    }
+}
+
+#[test]
+fn nothing_parts_for_a_window_over_the_scratchpad_panel() {
+    let mut layout = three_workspaces(options());
+    let before = ws_tops(&layout);
+    let gap = ws_gap(&layout, 1);
+    drag(&mut layout, 2, gap);
+    advance(&mut layout, 0);
+    finish_animations(&mut layout);
+    assert_ne!(ws_tops(&layout), before);
+
+    layout.set_interactive_move_captured(true);
+    advance(&mut layout, 0);
+    finish_animations(&mut layout);
+    assert_eq!(ws_tops(&layout), before);
+}
+
+#[test]
+fn parting_survives_changes_during_a_drag() {
+    // Over a gap of the first output, then it goes away, comes back, and the window is dropped.
+    let mut ops = output_with_windows(1, [1, 2, 3]);
+    ops.extend(output_with_windows(2, [4]));
+    ops.extend([Op::ToggleOverview, Op::CompleteAnimations]);
+    let mut layout = check_ops_with_options(options(), ops);
+    let before = ws_tops(&layout);
+    let gap = ws_gap(&layout, 1);
+    drag(&mut layout, 2, gap);
+    advance(&mut layout, 300);
+
+    // To another output: the neighbours close up again.
+    let there = Point::from((640., 360.));
+    check_ops_on_layout(&mut layout, [drag_to(2, 2, there)]);
+    advance(&mut layout, 0);
+    finish_animations(&mut layout);
+    assert_eq!(ws_tops(&layout), before);
+
+    check_ops_on_layout(&mut layout, [drag_to(1, 2, gap)]);
+    advance(&mut layout, 0);
+    advance(&mut layout, 500);
+    check_ops_on_layout(
+        &mut layout,
+        [
+            Op::RemoveOutput(1),
+            Op::AdvanceAnimations { msec_delta: 100 },
+            Op::RemoveOutput(2),
+            Op::AdvanceAnimations { msec_delta: 100 },
+            Op::AddOutput(1),
+            Op::AdvanceAnimations { msec_delta: 100 },
+            drag_to(1, 2, gap),
+            Op::AdvanceAnimations { msec_delta: 100 },
+            Op::CloseWindow(2),
+            Op::AdvanceAnimations { msec_delta: 0 },
+            Op::CompleteAnimations,
+            Op::AdvanceAnimations { msec_delta: 0 },
+            Op::CompleteAnimations,
+        ],
+    );
+    assert!(!layout.are_animations_ongoing(None));
 }

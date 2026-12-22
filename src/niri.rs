@@ -4806,9 +4806,14 @@ impl Niri {
     pub fn advance_animations(&mut self) {
         let _span = tracy_client::span!("Niri::advance_animations");
 
+        // ashd: over the scratchpad panel nothing parts, a drop there hides the window.
+        let pointer = self.seat.get_pointer().unwrap().current_location();
+        let captured = self.hides_dropped_windows_at(pointer);
+        self.layout.set_interactive_move_captured(captured);
+
         self.layout.advance_animations();
         // ashd: from here on are_animations_ongoing() keeps the frames coming.
-        for output in self.layout.take_overview_zoom_redraws() {
+        for output in self.layout.take_overview_redraws() {
             self.queue_redraw(&output);
         }
         self.config_error_notification.advance_animations();

@@ -3,18 +3,32 @@
 //! Every monitor has a zoom of its own, chosen so that its workspaces and strips fit
 //! ([`fitted_zoom`]). [`Monitor::overview_zoom`] is the zoom that is on screen: that one with the
 //! progress of opening or closing applied.
+//!
+//! While a window is dragged in the overview, the neighbours of the place where it would be
+//! dropped move apart ([`Partings`]): the workspaces around a gap where a new one would appear, or
+//! the columns around the insert position.
 
 use smithay::output::Output;
 
 use super::canvas::AnimatedZoom;
-use super::monitor::Monitor;
-use super::{Layout, LayoutElement};
+use super::monitor::{InsertPosition, InsertWorkspace, Monitor};
+use super::workspace::WorkspaceId;
+use super::{Layout, LayoutElement, MonitorSet};
+use crate::animation::{Animation, Clock, Curve};
 
 /// The overview does not zoom out further than this, unless the config asks for it.
 pub const ZOOM_FLOOR: f64 = 0.3;
 
 /// Height of a workspace with the gap below it, in screen heights.
 const ROW_HEIGHT: f64 = 1.1;
+
+/// How much further apart the workspaces around the gap under a dragged window are, as a share of
+/// their height.
+pub const WS_PART: f64 = 0.2;
+
+/// How far the columns on each side of the insert position of a dragged window move away from it,
+/// in workspace pixels.
+pub const COLUMN_PART: f64 = 150.;
 
 /// Zoom of the open overview at which `workspaces` rows and the `widest` strip (in screen widths)
 /// fit on the screen, between [`ZOOM_FLOOR`] and `max`.
@@ -24,6 +38,117 @@ pub fn fitted_zoom(workspaces: usize, widest: f64, max: f64) -> f64 {
     let rows = workspaces.clamp(2, 3) as f64;
     let zoom = f64::min(1. / (ROW_HEIGHT * rows), 1. / widest);
     zoom.clamp(ZOOM_FLOOR.min(max), max)
+}
+
+/// Neighbours in a row that move away from a gap between them.
+#[derive(Debug)]
+pub struct Parting {
+    /// The gap is before the item with this index: that one and the ones after it move forward,
+    /// the ones before it back.
+    index: usize,
+    /// How far they have moved, from 0 to 1.
+    amount: Animation,
+}
+
+impl Parting {
+    fn value(&self) -> f64 {
+        if self.amount.is_done() {
+            self.amount.to()
+        } else {
+            self.amount.value()
+        }
+    }
+}
+
+/// The partings of a row: at most one that opens or is open, and the ones that still close.
+#[derive(Debug, Default)]
+pub struct Partings(Vec<Parting>);
+
+impl Partings {
+    /// Opens the parting at `gap` and closes the other ones. Returns whether anything started to
+    /// move. To be called on every frame, as it also cleans up what has finished.
+    pub fn part_at(
+        &mut self,
+        gap: Option<usize>,
+        clock: &Clock,
+        config: niri_config::Animation,
+    ) -> bool {
+        let mut changed = false;
+
+        let mut to_open = gap;
+        for parting in &mut self.0 {
+            let is_open = to_open.take_if(|gap| *gap == parting.index).is_some();
+            let to = if is_open { 1. } else { 0. };
+            if parting.amount.to() != to {
+                parting.amount = Animation::new(clock.clone(), parting.value(), to, 0., config);
+                changed = true;
+            }
+        }
+        if let Some(index) = to_open {
+            let amount = Animation::new(clock.clone(), 0., 1., 0., config);
+            self.0.push(Parting { index, amount });
+            changed = true;
+        }
+
+        self.0.retain_mut(|parting| {
+            if parting.amount.is_done() {
+                let to = parting.amount.to();
+                parting.amount = Animation::ease(clock.clone(), to, to, 0., 0, Curve::Linear);
+                return to != 0.;
+            }
+            true
+        });
+
+        changed
+    }
+
+    /// An item was inserted into the row at `idx`.
+    pub fn item_inserted(&mut self, idx: usize) {
+        for parting in &mut self.0 {
+            if parting.index > idx {
+                parting.index += 1;
+            }
+        }
+    }
+
+    /// The item at `idx` was removed from the row.
+    pub fn item_removed(&mut self, idx: usize) {
+        for parting in &mut self.0 {
+            if parting.index > idx {
+                parting.index -= 1;
+            }
+        }
+    }
+
+    pub fn are_animations_ongoing(&self) -> bool {
+        self.0.iter().any(|parting| !parting.amount.is_done())
+    }
+
+    /// How far each of the `count` items of the row has moved: 1 is forward by a whole parting, -1
+    /// back. Empty if nothing is parted.
+    pub fn offsets(&self, count: usize) -> Vec<f64> {
+        if self.0.is_empty() {
+            return Vec::new();
+        }
+
+        let offset = |idx| {
+            let offsets = self.0.iter().map(|parting| {
+                if idx < parting.index {
+                    -parting.value()
+                } else {
+                    parting.value()
+                }
+            });
+            offsets.sum()
+        };
+        (0..count).map(offset).collect()
+    }
+
+    /// How far the gap at `index` is open.
+    fn value_at(&self, index: usize) -> f64 {
+        let at_index = self.0.iter().filter(|parting| parting.index == index);
+        at_index.map(Parting::value).sum()
+    }
 }
 
 impl<W: LayoutElement> Monitor<W> {
@@ -48,7 +173,152 @@ impl<W: LayoutElement> Monitor<W> {
             let config = self.options.animations.overview_open_close.0;
             self.overview_target_zoom
                 .animate_to(target, self.clock.clone(), config);
-            self.overview_zoom_needs_redraw = true;
+            self.overview_needs_redraw = true;
+        }
+    }
+
+    /// Parts the workspaces or columns at the insert hint, if there is one and `is_dropping`, and
+    /// closes the other partings.
+    fn update_partings(&mut self, is_dropping: bool) {
+        let hint = self.insert_hint.as_ref().filter(|_| is_dropping);
+        let hint = hint.map(|hint| (hint.workspace, hint.position));
+
+        let gap = match hint {
+            // Hidden workspaces are not in the row.
+            Some((InsertWorkspace::NewAt(idx), _)) => Some(self.visual_idx(idx)),
+            _ => None,
+        };
+        let config = self.options.animations.window_movement.0;
+        let mut changed = self.workspace_partings.part_at(gap, &self.clock, config);
+
+        for ws in &mut self.workspaces {
+            let gap = match hint {
+                Some((InsertWorkspace::Existing(id), InsertPosition::NewColumn(idx)))
+                    if id == ws.id() =>
+                {
+                    Some(idx)
+                }
+                _ => None,
+            };
+            changed |= ws.scrolling_mut().part_columns(gap);
+        }
+
+        self.workspace_moves.retain(|(_, anim)| !anim.is_done());
+
+        if changed {
+            self.overview_needs_redraw = true;
+        }
+    }
+
+    /// How much of the way to the open overview is shown, from 0 to 1. What only the overview does
+    /// to the workspaces is scaled by this, so that nothing is left of it on the normal screen.
+    fn overview_share(&self) -> f64 {
+        let progress = self.overview_progress.as_ref();
+        progress.map_or(0., |p| p.clamped_value().clamp(0., 1.))
+    }
+
+    /// How much wider a drag has opened the gap above the workspace at `idx`, on the output.
+    pub(super) fn workspace_gap_parting(&self, idx: usize) -> f64 {
+        let height = self.workspace_size(self.overview_zoom()).h;
+        let value = self.workspace_partings.value_at(self.visual_idx(idx));
+        value * WS_PART * height * self.overview_share()
+    }
+
+    /// How far down each workspace, and the place after the last one, is drawn from its place in
+    /// the row, on the output. Empty if they are all in place.
+    pub(super) fn workspace_offsets(&self) -> Vec<f64> {
+        if self.workspace_partings.0.is_empty() && self.workspace_moves.is_empty() {
+            return Vec::new();
+        }
+
+        let zoom = self.overview_zoom();
+        let share = self.overview_share();
+        let part = self.workspace_size(zoom).h * WS_PART / 2. * share;
+        let row = self.workspace_size_with_gap(zoom).h * share;
+
+        let partings = self
+            .workspace_partings
+            .offsets(self.visible_workspace_count() + 1);
+        let offset = |visual_idx: usize, moved: f64| {
+            partings.get(visual_idx).copied().unwrap_or(0.) * part + moved * row
+        };
+
+        let mut visual_idx = 0;
+        let mut last_moved = 0.;
+        let mut offsets = Vec::with_capacity(self.workspaces.len() + 1);
+        for ws in &self.workspaces {
+            let moved = self.workspace_move(ws.id());
+            offsets.push(offset(visual_idx, moved));
+            if !ws.is_hidden() {
+                visual_idx += 1;
+                last_moved = moved;
+            }
+        }
+        offsets.push(offset(visual_idx, last_moved));
+        offsets
+    }
+
+    /// Whether workspaces part, close up, or are on the way to new places.
+    pub(super) fn are_workspaces_moving(&self) -> bool {
+        self.workspace_partings.are_animations_ongoing()
+            || self.workspace_moves.iter().any(|(_, anim)| !anim.is_done())
+    }
+
+    /// How far down a workspace still is from its place in the row, in rows.
+    fn workspace_move(&self, id: WorkspaceId) -> f64 {
+        let mut moves = self.workspace_moves.iter();
+        let anim = moves.find(|(ws_id, _)| *ws_id == id).map(|(_, anim)| anim);
+        anim.filter(|anim| !anim.is_done())
+            .map_or(0., Animation::value)
+    }
+
+    /// Adds or removes workspaces so that in the overview the other ones move to their new places
+    /// smoothly. An added one comes out of the gap that it is in.
+    pub(super) fn animate_workspace_moves(&mut self, change: impl FnOnce(&mut Self)) {
+        if !self.overview_open {
+            change(self);
+            return;
+        }
+
+        let tops = |mon: &Self| -> Vec<(WorkspaceId, f64)> {
+            mon.workspaces_with_render_geo_cull(false)
+                .map(|(ws, geo)| (ws.id(), geo.loc.y))
+                .collect()
+        };
+        let before = tops(self);
+        change(self);
+        let after = tops(self);
+
+        // On the first frames of opening there is no telling the offset.
+        let share = self.overview_share();
+        if share < 0.01 {
+            return;
+        }
+        let row = self.workspace_size_with_gap(self.overview_zoom()).h;
+
+        let old_top = |id: WorkspaceId| before.iter().find(|(x, _)| *x == id).map(|(_, y)| *y);
+        let config = self.options.animations.window_movement.0;
+        for (idx, (id, top)) in after.iter().enumerate() {
+            let from = old_top(*id).or_else(|| {
+                let above = after[..idx].iter().rev().find_map(|(id, _)| old_top(*id));
+                let below = after[idx + 1..].iter().find_map(|(id, _)| old_top(*id));
+                match (above, below) {
+                    (Some(above), Some(below)) => Some((above + below) / 2.),
+                    (Some(above), None) => Some(above + row / 2.),
+                    (None, Some(below)) => Some(below - row / 2.),
+                    (None, None) => None,
+                }
+            });
+            let Some(from) = from else { continue };
+            if (from - top).abs() < 1. {
+                continue;
+            }
+
+            let from = self.workspace_move(*id) + (from - top) / (row * share);
+            let anim = Animation::new(self.clock.clone(), from, 0., 0., config);
+            self.workspace_moves.retain(|(ws_id, _)| ws_id != id);
+            self.workspace_moves.push((*id, anim));
+            self.overview_needs_redraw = true;
         }
     }
 }
@@ -76,12 +346,39 @@ impl<W: LayoutElement> Layout<W> {
         }
     }
 
-    /// Outputs whose overview zoom started to change since the last call. What changed it may have
-    /// happened on another output, so they need a redraw for the change to show.
-    pub fn take_overview_zoom_redraws(&mut self) -> Vec<Output> {
+    /// Tells whether an interactively moved window is over something that takes it instead of the
+    /// workspaces. Nothing parts for it then.
+    pub fn set_interactive_move_captured(&mut self, captured: bool) {
+        self.interactive_move_captured = captured;
+    }
+
+    /// Parts the neighbours of the place where the interactively moved window would be dropped,
+    /// and closes the partings everywhere else.
+    pub(super) fn update_partings(&mut self) {
+        self.update_insert_hint(None);
+
+        let is_dropping = self.overview_open && !self.interactive_move_captured;
+        match &mut self.monitor_set {
+            MonitorSet::Normal { monitors, .. } => {
+                for mon in monitors {
+                    mon.update_partings(is_dropping);
+                }
+            }
+            MonitorSet::NoOutputs { workspaces } => {
+                for ws in workspaces {
+                    ws.scrolling_mut().part_columns(None);
+                }
+            }
+        }
+    }
+
+    /// Outputs where the overview zoom started to change, or workspaces or columns to part, since
+    /// the last call. What caused it may have happened on another output, so they need a redraw
+    /// for the change to show.
+    pub fn take_overview_redraws(&mut self) -> Vec<Output> {
         self.monitors_mut()
             .filter_map(|mon| {
-                std::mem::take(&mut mon.overview_zoom_needs_redraw).then(|| mon.output().clone())
+                std::mem::take(&mut mon.overview_needs_redraw).then(|| mon.output().clone())
             })
             .collect()
     }

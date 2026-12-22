@@ -13,6 +13,7 @@ use smithay::utils::{Logical, Point, Rectangle, Size};
 use super::canvas::AnimatedZoom; // ashd
 use super::fullscreen_ws::FullscreenReturn; // ashd
 use super::insert_hint_element::{InsertHintElement, InsertHintRenderElement};
+use super::overview_ext::Partings; // ashd
 use super::scrolling::{Column, ColumnWidth};
 use super::tile::Tile;
 use super::workspace::{
@@ -85,8 +86,14 @@ pub struct Monitor<W: LayoutElement> {
     pub(super) overview_progress: Option<OverviewProgress>,
     /// ashd: zoom of the fully open overview.
     pub(super) overview_target_zoom: AnimatedZoom,
-    /// ashd: that zoom changed on screen, and nobody was told to redraw the output for it yet.
-    pub(super) overview_zoom_needs_redraw: bool,
+    /// ashd: workspaces that part around the gap under a dragged window. By visual index.
+    pub(super) workspace_partings: Partings,
+    /// ashd: workspaces on the way to their new places in the overview after others were added or
+    /// removed. In rows, down to 0.
+    pub(super) workspace_moves: Vec<(WorkspaceId, Animation)>,
+    /// ashd: the zoom, the partings or the moves started to change, and nobody was told to redraw
+    /// the output for it yet.
+    pub(super) overview_needs_redraw: bool,
     /// Clock for driving animations.
     pub(super) clock: Clock,
     /// Configurable properties of the layout as received from the parent layout.
@@ -349,7 +356,9 @@ impl<W: LayoutElement> Monitor<W> {
             overview_open: false,
             overview_progress: None,
             overview_target_zoom: AnimatedZoom::default(), // ashd
-            overview_zoom_needs_redraw: false,             // ashd
+            workspace_partings: Partings::default(),       // ashd
+            workspace_moves: Vec::new(),                   // ashd
+            overview_needs_redraw: false,                  // ashd
             workspace_switch: None,
             clock,
             base_options,
@@ -1134,7 +1143,7 @@ impl<W: LayoutElement> Monitor<W> {
             Some(WorkspaceSwitch::Animation(anim)) => {
                 if anim.is_done() {
                     self.workspace_switch = None;
-                    self.clean_up_workspaces();
+                    self.animate_workspace_moves(Self::clean_up_workspaces); // ashd
                 }
             }
             Some(WorkspaceSwitch::Gesture(gesture)) => {
@@ -1174,11 +1183,13 @@ impl<W: LayoutElement> Monitor<W> {
             .as_ref()
             .is_some_and(|s| s.is_animation_ongoing())
             || self.overview_target_zoom.is_animating() // ashd
+            || self.are_workspaces_moving() // ashd
             || self.workspaces.iter().any(|ws| ws.are_animations_ongoing())
     }
 
     pub fn are_transitions_ongoing(&self) -> bool {
         self.workspace_switch.is_some()
+            || self.are_workspaces_moving() // ashd
             || self
                 .workspaces
                 .iter()
@@ -1221,9 +1232,11 @@ impl<W: LayoutElement> Monitor<W> {
                             let view_size = ws.view_size();
 
                             // Make sure the hint is at least partially visible.
-                            if matches!(hint.position, InsertPosition::NewColumn(_)) {
+                            // ashd: the workspace may be off screen, see insert_position().
+                            if let (InsertPosition::NewColumn(_), Some(geo)) =
+                                (hint.position, insert_hint_ws_geo)
+                            {
                                 let zoom = self.overview_zoom();
-                                let geo = insert_hint_ws_geo.unwrap();
                                 let geo = geo.downscale(zoom);
 
                                 area.loc.x = area.loc.x.max(-geo.loc.x - area.size.w / 2.);
@@ -1252,20 +1265,9 @@ impl<W: LayoutElement> Monitor<W> {
                 }
                 InsertWorkspace::NewAt(ws_idx) => {
                     let scale = self.scale.fractional_scale();
-                    let zoom = self.overview_zoom();
-                    let gap = self.workspace_gap(zoom);
-
-                    let hint_gap = round_logical_in_physical(scale, gap * 0.1);
-                    let hint_height = gap - hint_gap * 2.;
-
                     let next_ws_geo = self.workspaces_render_geo().nth(ws_idx).unwrap();
-                    let hint_width = round_logical_in_physical(scale, next_ws_geo.size.w * 0.75);
-                    let hint_x =
-                        round_logical_in_physical(scale, (next_ws_geo.size.w - hint_width) / 2.);
-
-                    let hint_loc_diff = Point::from((-hint_x, hint_height + hint_gap));
-                    let hint_loc = next_ws_geo.loc - hint_loc_diff;
-                    let hint_size = Size::from((hint_width, hint_height));
+                    let hint_area = self.insert_hint_between(ws_idx); // ashd
+                    let hint_loc_diff = next_ws_geo.loc - hint_area.loc;
 
                     // Sometimes the hint ends up 1 px wider than necessary and/or 1 px
                     // narrower than necessary. The values here seem correct. Might have to do with
@@ -1276,18 +1278,35 @@ impl<W: LayoutElement> Monitor<W> {
                     let view_rect = Rectangle::new(hint_loc_diff, next_ws_geo.size);
 
                     self.insert_hint_element.update_render_elements(
-                        hint_size,
+                        hint_area.size,
                         view_rect,
                         CornerRadius::default(),
                         scale,
                     );
                     self.insert_hint_render_loc = Some(InsertHintRenderLoc {
                         workspace: hint.workspace,
-                        location: hint_loc,
+                        location: hint_area.loc,
                     });
                 }
             }
         }
+    }
+
+    /// ashd: where the insert hint in the gap above the workspace at `ws_idx` goes on the output.
+    pub(super) fn insert_hint_between(&self, ws_idx: usize) -> Rectangle<f64, Logical> {
+        let scale = self.scale.fractional_scale();
+        let gap = self.workspace_gap(self.overview_zoom());
+
+        let hint_gap = round_logical_in_physical(scale, gap * 0.1);
+        let gap = gap + round_logical_in_physical(scale, self.workspace_gap_parting(ws_idx));
+        let hint_height = gap - hint_gap * 2.;
+
+        let next_ws_geo = self.workspaces_render_geo().nth(ws_idx).unwrap();
+        let hint_width = round_logical_in_physical(scale, next_ws_geo.size.w * 0.75);
+        let hint_x = round_logical_in_physical(scale, (next_ws_geo.size.w - hint_width) / 2.);
+
+        let hint_loc = next_ws_geo.loc + Point::from((hint_x, -(hint_height + hint_gap)));
+        Rectangle::new(hint_loc, Size::from((hint_width, hint_height)))
     }
 
     pub fn update_config(&mut self, base_options: Rc<Options>) {
@@ -1477,7 +1496,7 @@ impl<W: LayoutElement> Monitor<W> {
         self.active_workspace_ref().active_window_visual_rectangle()
     }
 
-    fn workspace_size(&self, zoom: f64) -> Size<f64, Logical> {
+    pub(super) fn workspace_size(&self, zoom: f64) -> Size<f64, Logical> {
         let ws_size = self.view_size.upscale(zoom);
         let scale = self.scale.fractional_scale();
         ws_size.to_physical_precise_ceil(scale).to_logical(scale)
@@ -1489,7 +1508,7 @@ impl<W: LayoutElement> Monitor<W> {
         round_logical_in_physical_max1(scale, gap)
     }
 
-    fn workspace_size_with_gap(&self, zoom: f64) -> Size<f64, Logical> {
+    pub(super) fn workspace_size_with_gap(&self, zoom: f64) -> Size<f64, Logical> {
         let gap = self.workspace_gap(zoom);
         self.workspace_size(zoom) + Size::from((0., gap))
     }
@@ -1623,6 +1642,7 @@ impl<W: LayoutElement> Monitor<W> {
             Vec::new()
         };
         let mut visual_idx = 0;
+        let offsets = self.workspace_offsets(); // ashd
 
         // Return position for one-past-last workspace too.
         (0..=self.workspaces.len()).map(move |idx| {
@@ -1632,6 +1652,7 @@ impl<W: LayoutElement> Monitor<W> {
             }
 
             let y = first_ws_y + vis as f64 * ws_height_with_gap;
+            let y = y + offsets.get(idx).copied().unwrap_or(0.); // ashd
             let loc = Point::from((0., y)) + static_offset;
 
             // Even though all components that go into loc are rounded to physical pixels, the
@@ -1748,7 +1769,12 @@ impl<W: LayoutElement> Monitor<W> {
         let dummy = Rectangle::default();
 
         // Monitors always have at least one workspace.
-        let ((idx, ws), geo) = iter.next().unwrap();
+        // ashd: but all of them may be off screen for a moment while they move to new places.
+        let Some(((idx, ws), geo)) = iter.next() else {
+            let idx = self.active_workspace_idx;
+            let geo = self.workspaces_render_geo().nth(idx).unwrap();
+            return (InsertWorkspace::Existing(self.workspaces[idx].id()), geo);
+        };
 
         // Check if above first.
         if pos_within_output.y < geo.loc.y {

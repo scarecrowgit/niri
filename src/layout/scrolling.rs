@@ -13,6 +13,7 @@ use smithay::utils::{Logical, Point, Rectangle, Scale, Serial, Size};
 
 use super::closing_window::{ClosingWindow, ClosingWindowRenderElement};
 use super::monitor::InsertPosition;
+use super::overview_ext::{Partings, COLUMN_PART}; // ashd
 use super::tab_indicator::{TabIndicator, TabIndicatorRenderElement, TabInfo};
 use super::tile::{Tile, TileRenderElement, TileRenderSnapshot};
 use super::title_bar::title_bar_height_for; // ashd
@@ -48,6 +49,11 @@ pub struct ScrollingSpace<W: LayoutElement> {
 
     /// Index of the currently active column, if any.
     active_column_idx: usize,
+
+    /// ashd: columns that part around the insert position of a dragged window in the overview.
+    ///
+    /// They are only drawn apart; insert positions go by where they really are.
+    partings: Partings,
 
     /// Ongoing interactive resize.
     interactive_resize: Option<InteractiveResize<W>>,
@@ -334,6 +340,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
             columns: Vec::new(),
             data: Vec::new(),
             active_column_idx: 0,
+            partings: Partings::default(), // ashd
             interactive_resize: None,
             view_offset: ViewOffset::Static(0.),
             activate_prev_column_on_removal: None,
@@ -424,12 +431,14 @@ impl<W: LayoutElement> ScrollingSpace<W> {
 
     pub fn are_animations_ongoing(&self) -> bool {
         self.view_offset.is_animation_ongoing()
+            || self.partings.are_animations_ongoing() // ashd
             || self.columns.iter().any(Column::are_animations_ongoing)
             || !self.closing_windows.is_empty()
     }
 
     pub fn are_transitions_ongoing(&self) -> bool {
         !self.view_offset.is_static()
+            || self.partings.are_animations_ongoing() // ashd
             || self.columns.iter().any(Column::are_transitions_ongoing)
             || !self.closing_windows.is_empty()
     }
@@ -438,6 +447,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         let view_pos = Point::from((self.view_pos(), 0.));
         let view_size = self.view_size;
         let active_idx = self.active_column_idx;
+        let parted = self.parted_offsets(); // ashd
         for (col_idx, (col, col_x)) in self.columns_mut().enumerate() {
             // Skip columns belonging to a different render layer.
             if layer.is_normal() == col.is_moving_between_workspaces() {
@@ -445,6 +455,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
             }
 
             let is_active = is_active && col_idx == active_idx;
+            let col_x = col_x + parted.get(col_idx).copied().unwrap_or(0.); // ashd
             let col_off = Point::from((col_x, 0.));
             let col_pos = view_pos - col_off - col.render_offset();
             let view_rect = Rectangle::new(col_pos, view_size);
@@ -1039,6 +1050,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         );
         self.data.insert(idx, ColumnData::new(&column));
         self.columns.insert(idx, column);
+        self.partings.item_inserted(idx); // ashd
 
         if !was_empty && idx <= self.active_column_idx {
             self.active_column_idx += 1;
@@ -1226,6 +1238,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
 
         let column = self.columns.remove(column_idx);
         self.data.remove(column_idx);
+        self.partings.item_removed(column_idx); // ashd
 
         // Stop interactive resize.
         if let Some(resize) = &self.interactive_resize {
@@ -2356,6 +2369,23 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         (self.column_x(self.columns.len()) - self.options.layout.gaps).max(0.)
     }
 
+    /// ashd: parts the columns at the insert position `gap` and closes the other partings. Returns
+    /// whether anything started to move.
+    pub fn part_columns(&mut self, gap: Option<usize>) -> bool {
+        let gap = gap.filter(|_| !self.columns.is_empty());
+        let config = self.options.animations.window_movement.0;
+        self.partings.part_at(gap, &self.clock, config)
+    }
+
+    /// ashd: how far right each column is drawn because of the partings. Empty if there are none.
+    fn parted_offsets(&self) -> Vec<f64> {
+        let mut offsets = self.partings.offsets(self.columns.len());
+        for offset in &mut offsets {
+            *offset *= COLUMN_PART;
+        }
+        offsets
+    }
+
     // HACK: pass a self.data iterator in manually as a workaround for the lack of method partial
     // borrowing. Note that this method's return value does not borrow the entire &Self!
     fn column_xs(&self, data: impl Iterator<Item = ColumnData>) -> impl Iterator<Item = f64> {
@@ -2384,10 +2414,13 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         data: impl Iterator<Item = ColumnData>,
     ) -> impl Iterator<Item = f64> {
         let active_idx = self.active_column_idx;
-        let active_pos = self.column_x(active_idx);
+        let parted = self.parted_offsets(); // ashd
+        let part = move |idx: usize| parted.get(idx).copied().unwrap_or(0.); // ashd
+        let active_pos = self.column_x(active_idx) + part(active_idx);
         let offsets = self
             .column_xs(data)
             .enumerate()
+            .map(move |(idx, pos)| (idx, pos + part(idx))) // ashd
             .filter_map(move |(idx, pos)| (idx != active_idx).then_some(pos));
         iter::once(active_pos).chain(offsets)
     }
@@ -2617,6 +2650,22 @@ impl<W: LayoutElement> ScrollingSpace<W> {
                 Rectangle::new(loc, size)
             }
             InsertPosition::Floating => return None,
+        };
+
+        // ashd: the hint goes with the columns around it. In a gap that opens evenly it stays.
+        let parted = self.parted_offsets();
+        let around = match position {
+            InsertPosition::NewColumn(idx) => {
+                let before = idx.checked_sub(1).and_then(|idx| parted.get(idx));
+                (before, parted.get(idx))
+            }
+            InsertPosition::InColumn(idx, _) => (parted.get(idx), None),
+            InsertPosition::Floating => (None, None),
+        };
+        hint_area.loc.x += match around {
+            (Some(before), Some(after)) => (before + after) / 2.,
+            (Some(offset), None) | (None, Some(offset)) => *offset,
+            (None, None) => 0.,
         };
 
         // First window on an empty workspace will cancel out any view offset. Replicate this

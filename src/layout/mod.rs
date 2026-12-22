@@ -386,6 +386,9 @@ pub struct Layout<W: LayoutElement> {
     last_active_workspace_id: HashMap<String, WorkspaceId>,
     /// Ongoing interactive move.
     interactive_move: Option<InteractiveMoveState<W>>,
+    /// ashd: whether the interactively moved window is over something that takes it instead of the
+    /// workspaces.
+    interactive_move_captured: bool,
     /// Ongoing drag-and-drop operation.
     dnd: Option<DndData<W>>,
     /// Clock for driving animations.
@@ -800,6 +803,7 @@ impl<W: LayoutElement> Layout<W> {
             is_active: true,
             last_active_workspace_id: HashMap::new(),
             interactive_move: None,
+            interactive_move_captured: false, // ashd
             dnd: None,
             clock,
             update_render_elements_time: Duration::ZERO,
@@ -825,6 +829,7 @@ impl<W: LayoutElement> Layout<W> {
             is_active: true,
             last_active_workspace_id: HashMap::new(),
             interactive_move: None,
+            interactive_move_captured: false, // ashd
             dnd: None,
             clock,
             update_render_elements_time: Duration::ZERO,
@@ -2903,6 +2908,7 @@ impl<W: LayoutElement> Layout<W> {
 
         // ashd: after the monitors cleaned up their workspaces.
         self.advance_overview_zoom();
+        self.update_partings();
     }
 
     pub fn are_animations_ongoing(&self, output: Option<&Output>) -> bool {
@@ -4505,7 +4511,8 @@ impl<W: LayoutElement> Layout<W> {
                             // Reuse the bottom empty workspace.
                             mon.workspaces.len() - 1
                         } else {
-                            mon.add_workspace_at(ws_idx);
+                            // ashd: the neighbours move there from where they are now.
+                            mon.animate_workspace_moves(|mon| mon.add_workspace_at(ws_idx));
                             ws_idx
                         }
                     }
