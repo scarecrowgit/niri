@@ -7,6 +7,7 @@ use smithay::backend::allocator::Fourcc;
 use smithay::backend::input::InputTime;
 use smithay::backend::renderer::element::{Element as _, Id};
 use smithay::backend::renderer::gles::GlesRenderer;
+use smithay::backend::renderer::Color32F;
 use smithay::desktop::Window;
 use smithay::output::Output;
 use smithay::reexports::wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::Layer;
@@ -845,4 +846,152 @@ fn ring_stays_active_in_the_overview_while_a_surface_has_the_keyboard() {
     layer.commit();
     f.double_roundtrip(id);
     assert!(active_rings(&mut f)[0]);
+}
+
+/// The colour behind the workspaces, and the one that windows with a blurred background get, once
+/// the first output has been made ready to be drawn.
+fn backdrop_colors(f: &mut Fixture) -> [Color32F; 2] {
+    let output = f.niri_output(1);
+    f.niri().update_render_elements(Some(&output));
+    let state = &f.niri().output_state[&output];
+    [state.backdrop_buffer.color(), state.xray.backdrop_color]
+}
+
+#[track_caller]
+fn assert_backdrop(f: &mut Fixture, expected: [f32; 3]) {
+    for color in backdrop_colors(f) {
+        let color = color.components();
+        for (color, expected) in color.iter().zip(expected.iter().chain(&[1.])) {
+            assert!((color - expected).abs() < 0.002, "{color:?}, {expected:?}");
+        }
+    }
+}
+
+#[test]
+fn backdrop_goes_from_the_background_to_its_color() {
+    let config = r##"
+        layout { background-color "#204060"; }
+        overview { backdrop-color "#a08040"; }
+        output "headless-2" {
+            layout { background-color "#000000"; }
+            backdrop-color "#ffffff"
+        }
+    "##;
+    let rgb = |r: u8, g: u8, b: u8| [r, g, b].map(|x| f32::from(x) / 255.);
+    let (background, half, backdrop) = (
+        rgb(0x20, 0x40, 0x60),
+        rgb(0x60, 0x60, 0x50),
+        rgb(0xa0, 0x80, 0x40),
+    );
+    let mut f = Fixture::with_config(Config::parse_mem(config).unwrap());
+    f.add_output(1, (1920, 1080));
+    assert_backdrop(&mut f, background);
+
+    // Between two workspaces, without the overview.
+    let id = f.add_client();
+    map_window(&mut f, id, (400, 400));
+    f.niri_complete_animations();
+    f.niri().layout.switch_workspace(1);
+    let output = f.niri_output(1);
+    let mon = f.niri().layout.monitor_for_output(&output).unwrap();
+    assert!(mon.are_transitions_ongoing());
+    assert_backdrop(&mut f, background);
+    f.niri_complete_animations();
+
+    open_overview_to(&mut f, 0.5);
+    assert_backdrop(&mut f, half);
+    open_overview_to(&mut f, 1.);
+    assert_backdrop(&mut f, backdrop);
+    f.niri().layout.overview_gesture_end();
+    f.niri_complete_animations();
+    assert_backdrop(&mut f, backdrop);
+    // The same between two workspaces.
+    f.niri().layout.switch_workspace(0);
+    assert_backdrop(&mut f, backdrop);
+
+    // New colours apply at once, and the ones of the other output are its own.
+    let config = config.replace("#a08040", "#00ff00");
+    let config = Config::parse_mem(&config).unwrap();
+    is_redraw_queued(f.niri(), &output);
+    f.niri_state().reload_config(Ok(config));
+    assert!(is_redraw_queued(f.niri(), &output));
+    assert_backdrop(&mut f, rgb(0, 255, 0));
+    f.add_output(2, (1920, 1080));
+    let second = f.niri_output(2);
+    f.niri().update_render_elements(None);
+    let color = f.niri().output_state[&second].backdrop_buffer.color();
+    assert_eq!(color, Color32F::from([1., 1., 1., 1.]));
+
+    f.niri().layout.close_overview();
+    f.niri_complete_animations();
+    assert_backdrop(&mut f, background);
+    f.niri().update_render_elements(None);
+    let color = f.niri().output_state[&second].backdrop_buffer.color();
+    assert_eq!(color, Color32F::from([0., 0., 0., 1.]));
+}
+
+#[test]
+fn backdrop_behind_a_transparent_background_keeps_its_color() {
+    let config = r##"
+        layout { background-color "transparent"; }
+        overview { backdrop-color "#0000ff"; }
+    "##;
+    let mut f = Fixture::with_config(Config::parse_mem(config).unwrap());
+    f.add_output(1, (1920, 1080));
+    assert_backdrop(&mut f, [0., 0., 1.]);
+    open_overview_to(&mut f, 0.5);
+    assert_backdrop(&mut f, [0., 0., 1.]);
+}
+
+#[test]
+fn egl_backdrop_makes_no_stripe_in_a_workspace_switch() {
+    let config = r##"
+        layout { background-color "#204060"; }
+        overview { backdrop-color "#ffffff"; }
+        workspace "one"
+        hotkey-overlay { skip-at-startup; }
+    "##;
+    let mut f = Fixture::with_config(Config::parse_mem(config).unwrap());
+    f.niri_state().backend.headless().add_renderer().unwrap();
+    f.add_output(1, (1920, 1080));
+    let output = f.niri_output(1);
+    let colors = |f: &mut Fixture| {
+        f.niri().update_render_elements(None);
+        let State { backend, niri, .. } = f.niri_state();
+        let render = |renderer: &mut GlesRenderer| {
+            let ctx = RenderCtx {
+                renderer,
+                target: RenderTarget::Output,
+                xray: None,
+            };
+            let elements = niri.render_to_vec(ctx, &output, false);
+            let pixels = render_to_vec(
+                renderer,
+                Size::from((1920, 1080)),
+                Scale::from(1.),
+                Transform::Normal,
+                Fourcc::Abgr8888,
+                elements.iter().rev(),
+            );
+            let mut colors: Vec<_> = pixels
+                .unwrap()
+                .chunks_exact(4)
+                .map(|x| [x[0], x[1], x[2]])
+                .collect();
+            colors.sort();
+            colors.dedup();
+            colors
+        };
+        backend.headless().with_primary_renderer(render).unwrap()
+    };
+    let background = [0x20, 0x40, 0x60];
+    assert_eq!(colors(&mut f), [background]);
+
+    // Half way, with the gap in the middle of the screen.
+    let layout = &mut f.niri().layout;
+    layout.workspace_switch_gesture_begin(&output, true);
+    layout.workspace_switch_gesture_update(150., Duration::ZERO, true);
+    let mon = layout.monitor_for_output(&output).unwrap();
+    assert_eq!(mon.workspaces_with_render_geo().count(), 2);
+    assert_eq!(colors(&mut f), [background]);
 }

@@ -2201,6 +2201,20 @@ to the next moves only the focus ring.
 | `src/layout/mod.rs` | animates the clean-up after a closed window and the reordering actions |
 | `src/layout/tests/overview/row.rs` (new) | tests (`cargo test -p niri overview::row`) |
 
+### The backdrop
+
+`overview { backdrop-color }`, also per output, is the colour behind the workspaces of the open
+overview. Upstream it is there all the time and shows as a stripe between the workspaces in a workspace
+switch, which is why a theme had to give it the background colour of the workspaces, and then they did
+not stand out in the overview. Here it goes from the layout's `background-color` to `backdrop-color` with
+the progress of opening, so there is no stripe outside the overview. If the `background-color` is not
+opaque, the backdrop keeps its colour as upstream. A named workspace with a `background-color` of its
+own does not count.
+
+`Monitor::backdrop_color` blends; `Niri::update_xray_render_elements`, which every drawing starts
+with, sets the result for the output, screencasts and xray effects alike. The new
+`OutputState::backdrop_color` keeps the colour from the config. Tests: `cargo test -p niri backdrop`.
+
 ### The focus ring
 
 The keys of the shell's search field act on the active window, so the ring has to show it:

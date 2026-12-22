@@ -585,6 +585,9 @@ pub struct OutputState {
     /// Solid color buffer for the backdrop that we use instead of clearing to avoid damage
     /// tracking issues and make screenshots easier.
     pub backdrop_buffer: SolidColorBuffer,
+    /// ashd: the backdrop colour from the config. The buffer has it in the open overview, see
+    /// `Monitor::backdrop_color`.
+    pub backdrop_color: Color32F,
     pub xray: Xray,
     pub lock_render_state: LockRenderState,
     pub lock_surface: Option<LockSurface>,
@@ -2191,8 +2194,9 @@ impl State {
             let backdrop_color = Color32F::from(backdrop_color);
 
             if let Some(state) = self.niri.output_state.get_mut(output) {
-                if state.backdrop_buffer.color() != backdrop_color {
-                    state.backdrop_buffer.set_color(backdrop_color);
+                // ashd: update_xray_render_elements() sets the colour of the buffer.
+                if state.backdrop_color != backdrop_color {
+                    state.backdrop_color = backdrop_color;
                     recolored_outputs.push(output.clone());
                 }
             }
@@ -3432,6 +3436,7 @@ impl Niri {
             vblank_throttle: VBlankThrottle::new(self.event_loop.clone(), name.connector.clone()),
             frame_callback_sequence: 0,
             backdrop_buffer: SolidColorBuffer::new(size, backdrop_color),
+            backdrop_color: Color32F::from(backdrop_color), // ashd
             xray: Xray::new(),
             lock_render_state,
             lock_surface: None,
@@ -4889,6 +4894,9 @@ impl Niri {
                     let bg_color = ws.render_background().color();
                     state.xray.workspaces.push((geo, bg_color));
                 }
+                // ashd: before anything reads the colour.
+                let backdrop_color = mon.backdrop_color(state.backdrop_color);
+                state.backdrop_buffer.set_color(backdrop_color);
                 state.xray.backdrop_color = state.backdrop_buffer.color();
                 let blur_options = BlurOptions::from(self.config.borrow().blur);
                 for buf in &state.xray.background {

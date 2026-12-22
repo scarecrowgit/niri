@@ -23,6 +23,7 @@ use smithay::backend::renderer::element::utils::{
     Relocate, RelocateRenderElement, RescaleRenderElement,
 };
 use smithay::backend::renderer::element::Kind;
+use smithay::backend::renderer::Color32F;
 use smithay::output::Output;
 use smithay::utils::{Point, Rectangle, Size};
 
@@ -484,6 +485,23 @@ impl<W: LayoutElement> Monitor<W> {
     fn overview_share(&self) -> f64 {
         let progress = self.overview_progress.as_ref();
         progress.map_or(0., |p| p.clamped_value().clamp(0., 1.))
+    }
+
+    /// The colour behind the workspaces, with `backdrop` as the one in the open overview.
+    ///
+    /// Without the overview it is the background colour of the workspaces: the gap between them
+    /// would be a stripe in a workspace switch otherwise. If that is no opaque colour, it is
+    /// `backdrop` all the time, as upstream.
+    pub fn backdrop_color(&self, backdrop: Color32F) -> Color32F {
+        let background = Color32F::from(self.options.layout.background_color);
+        if !background.is_opaque() {
+            return backdrop;
+        }
+        let share = self.overview_share() as f32;
+        let (from, to) = (background.components(), backdrop.components());
+        Color32F::from(std::array::from_fn(|idx| {
+            from[idx] + (to[idx] - from[idx]) * share
+        }))
     }
 
     /// How far down the row of workspaces is drawn from where the workspace at
