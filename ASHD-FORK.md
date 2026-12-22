@@ -1675,7 +1675,7 @@ below.
 | Touchscreen 2 fingers | both on the plane: pan + pinch zoom at the fingers | to the app | to the app |
 | Touchscreen Mod + 2 fingers on a window, moving together | pan (as without Mod) | drags the edge / corner nearest to where the fingers landed, 1:1 in view px, like Mod + right-button drag (edges picked by the same function) | same (edges the layout cannot move do nothing, as with the mouse) |
 | Touchscreen Mod + 2-finger pinch (fingers spreading / closing) | pan + pinch zoom (as without Mod) | resizes it per axis, width following the fingers' horizontal distance and height their vertical distance (1:1 in view px), locked to one axis when the start is clearly sideways or vertical | same |
-| Touchscreen 1-finger touch on a client without `wl_touch` (GPUI: the ashd shell, Zed) | — | emulated mouse: press, drag, release (see "Touch for clients without wl_touch") | same |
+| Touchscreen 1-finger touch on a client without `wl_touch` (GPUI: the ashd shell, Zed) | — | emulated mouse: press, drag, release (see "Touch for clients without wl_touch"), on panels also in the open overview | same |
 | Touchscreen 3-finger drag | pans the canvas (+ zoom when the spread changes > 10 %) | same | horizontal: scrolls the strip; vertical: switches workspaces |
 | Touchscreen 4-finger swipe up / down (or more fingers) | niri's overview opens / closes with the fingers (with a `TouchscreenSwipe4Up` / `TouchscreenSwipe4Down` bind: the bind, once) | same | same |
 | Touchscreen 4-finger swipe left / right | workspace switch, following the fingers (fingers left = next, right = previous) | same | same |
@@ -1683,7 +1683,8 @@ below.
 None of the touchscreen gestures start in the screenshot UI, the recent-windows switcher, the
 exit dialog or while locked. In niri's own overview only the vertical 4-finger swipe does; one,
 two and three fingers keep niri's behaviour there (scroll, workspace switch, long-press window
-drag, tap to pick a window).
+drag, tap to pick a window). A finger on a panel (top and overlay layers) goes to the panel, as
+outside the overview.
 
 Both pinch resizes go through niri's interactive resize (strip: column width and window
 height; canvas: the floating size through the zoom; an axis the layout cannot change does
@@ -1925,9 +1926,18 @@ and release (`src/input/touch_pointer.rs`).
 
 - Detection: smithay's `TouchHandle::client_touch(&client)` lists the client's `wl_touch`
   objects; none means the client cannot get touch. Not for the background layer (wallpaper:
-  the empty plane stays the gestures'), not while locked, in niri's overview, the screenshot
+  the empty plane stays the gestures'), not while locked, in the screenshot
   UI, the recent-windows switcher or the exit dialog, not during a touch grab of niri's or a
   pointer grab (a mouse button held). Clients with `wl_touch` get touch as before.
+- In niri's overview, also while a swipe opens or closes it, only surfaces on the top and overlay
+  layers get the emulated mouse, inside their input region: the bar, the rail, the dock, the
+  search field and its results. Everything else there, bottom and background surfaces included,
+  belongs to the overview (`PointContents::overview`) and keeps its touch. A tap on a panel does
+  not close the overview and picks no window or workspace under it; four fingers of which the
+  first landed on a panel still close the overview, and the panel gets no click. A touch keeps
+  its owner to the end: an overview drag that passes over a panel presses nothing there, and a
+  drag from a panel over a window goes on in the panel. While one finger holds a panel, another
+  one beside it is the overview's.
 - Emulation: niri's own pointer handlers get a synthetic absolute motion and a left button
   (`EmulatedPointer` backend), so focus, activation, Mod + click, title bars and grabs behave
   as for a mouse. The hot corner is not triggered and the cursor stays hidden (pointer
@@ -1957,7 +1967,12 @@ and release (`src/input/touch_pointer.rs`).
   pointer events; a sequence claimed by three fingers ends with press and leave and no
   release; a 20 ms dropout mid-drag keeps the button; a flickering tap is one click; an edge
   swipe sends nothing, an edge tap clicks; the real grace timer releases; the recorded
-  1-finger drag (moved 200 px off the edge, 12 all-up gaps) is one press and one release. Not
+  1-finger drag (moved 200 px off the edge, 12 all-up gaps) is one press and one release. In the
+  overview, with a surface that takes input only in a part of it: a tap clicks and leaves the
+  overview and the active window alone (open, half open under a swipe, with the cursor hidden by
+  typing), a tap beside the input region picks the window there, drags stay with whoever got the
+  press, four fingers close the overview without a click, bottom and background surfaces get
+  nothing, and closing the overview under a held finger leaves no button or grab behind. Not
   tested: GPUI itself, Zed, hardware.
 
 ### Touchscreen recording
@@ -2036,7 +2051,7 @@ the four triggers.
 | `src/input/touch_overview_grab.rs` | `is_move`, `take_over` (a 4-finger swipe takes the touch over in the overview) |
 | `src/input/touch_pointer.rs` (new) | pointer emulation for clients without `wl_touch` |
 | `src/tests/ashd_touch_pointer.rs` (new) | its fixture tests |
-| `src/tests/client.rs` | test client: optional `wl_touch` (`bind_touch`) and its events |
+| `src/tests/client.rs` | test client: optional `wl_touch` (`bind_touch`) and its events, `set_input_region` |
 | `niri-config/src/binds.rs`, `src/ui/hotkey_overlay.rs` | the swipe triggers, their parsing and names |
 | `src/input/canvas_actions.rs` | touchpad pinch zoom only over the empty canvas plane |
 | `src/layout/tests.rs` | `CanvasInputOp::PinchPanUpdate` (zoom + pan in one step, as the touchscreen does) in the randomized tests |

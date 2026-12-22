@@ -37,6 +37,7 @@ use wayland_client::protocol::wl_display::WlDisplay;
 use wayland_client::protocol::wl_keyboard::{self, WlKeyboard};
 use wayland_client::protocol::wl_output::{self, WlOutput};
 use wayland_client::protocol::wl_pointer::{self, WlPointer};
+use wayland_client::protocol::wl_region::WlRegion;
 use wayland_client::protocol::wl_registry::{self, WlRegistry};
 use wayland_client::protocol::wl_seat::{self, WlSeat};
 use wayland_client::protocol::wl_surface::{self, WlSurface};
@@ -390,6 +391,15 @@ impl State {
             },
         );
         surface
+    }
+
+    /// ashd: sets the pending input region of a surface to one rectangle.
+    pub fn set_input_region(&self, surface: &WlSurface, (x, y, w, h): (i32, i32, i32, i32)) {
+        let compositor = self.compositor.as_ref().unwrap();
+        let region = compositor.create_region(&self.qh, ());
+        region.add(x, y, w, h);
+        surface.set_input_region(Some(&region));
+        region.destroy();
     }
 
     pub fn create_window(&mut self) -> &mut Window {
@@ -1098,6 +1108,7 @@ impl Dispatch<ZwlrLayerShellV1, ()> for State {
 
 wayland_client::delegate_noop!(State: ZwlrVirtualPointerManagerV1);
 wayland_client::delegate_noop!(State: ZwlrVirtualPointerV1);
+wayland_client::delegate_noop!(State: WlRegion); // ashd
 
 impl Dispatch<WlSurface, ()> for State {
     fn event(

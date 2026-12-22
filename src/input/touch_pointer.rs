@@ -199,7 +199,6 @@ impl State {
     /// no `wl_touch` on the seat), where the pointer should be emulated.
     fn touch_needs_pointer(&self, pos: Point<f64, Logical>) -> bool {
         if self.niri.is_locked()
-            || self.niri.layout.is_overview_open()
             || self.niri.screenshot_ui.is_open()
             || self.niri.window_mru_ui.is_open()
             || self.niri.exit_confirm_dialog.is_open()
@@ -220,6 +219,7 @@ impl State {
             return false;
         }
         let under = self.niri.contents_under(pos);
+        // In the open overview only the top and overlay layers are not part of its picture.
         if under.overview {
             return false;
         }
