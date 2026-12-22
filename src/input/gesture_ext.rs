@@ -19,6 +19,7 @@ use smithay::utils::{IsAlive, Logical, Point};
 use smithay::wayland::shell::wlr_layer::Layer;
 
 use crate::input::move_grab::MoveGrab;
+use crate::input::touch_overview_grab::TouchOverviewGrab;
 use crate::niri::{PointContents, State};
 use crate::utils::ResizeEdge;
 
@@ -193,9 +194,9 @@ pub enum TouchKind {
     WorkspaceVertical,
     /// Switch workspaces with the horizontal movement.
     WorkspaceHorizontal,
-    /// Fire the `TouchscreenSwipe4Up` bind (default: open the overview).
+    /// Fire the `TouchscreenSwipe4Up` bind (without one: open the overview with the fingers).
     SwipeUp,
-    /// Fire the `TouchscreenSwipe4Down` bind (default: close the overview).
+    /// Fire the `TouchscreenSwipe4Down` bind (without one: close the overview with the fingers).
     SwipeDown,
     /// Resize the window under the fingers by the pinch scale.
     PinchResize,
@@ -312,6 +313,7 @@ pub struct TouchPoint {
 ///   once it moved [`TOUCH_PLANE_DRAG_DISTANCE`]. A touch landing within [`TOUCH_DROPOUT_GRACE`]
 ///   after an unclaimed touch that could not start such a pan lifted cannot start one either (it is
 ///   the same finger flickering).
+/// - In niri's overview only a fourth finger claims it.
 /// - Once claimed, every touch is swallowed until all fingers are up and none came back within
 ///   [`TOUCH_DROPOUT_GRACE`]; a finger that comes back continues the same gesture.
 /// - The action is decided when the movement reached [`TOUCH_DECIDE_DISTANCE`] or the spread
@@ -586,6 +588,14 @@ impl TouchTracker {
             self.plane_candidate = allow && n == 1 && plane && !edge && !flicker;
             TouchVerdict::Deliver
         }
+    }
+
+    /// Claims the sequence with a finger that [`Self::down_with`] just said to deliver.
+    fn claim_last_finger(&mut self, time: Duration) {
+        if let Some(point) = self.points.last_mut() {
+            point.delivered = false;
+        }
+        self.claim(time, "a fourth finger in the overview");
     }
 
     pub fn motion(
@@ -1195,12 +1205,14 @@ impl State {
     }
 
     fn touch_gestures_allowed(&self) -> bool {
-        self.touch_gestures_allowed_except_grab()
-            && !self
-                .niri
-                .seat
-                .get_touch()
-                .is_some_and(|handle| has_touch_grab(&handle))
+        self.touch_gestures_allowed_except_grab() && !self.touch_is_grabbed()
+    }
+
+    fn touch_is_grabbed(&self) -> bool {
+        self.niri
+            .seat
+            .get_touch()
+            .is_some_and(|handle| has_touch_grab(&handle))
     }
 
     fn touch_gestures_allowed_except_grab(&self) -> bool {
@@ -1212,6 +1224,33 @@ impl State {
             || self.niri.screenshot_ui.is_open()
             || self.niri.window_mru_ui.is_open()
             || self.niri.exit_confirm_dialog.is_open()
+    }
+
+    /// In the overview niri handles the touch, but the fourth finger that just landed claims it
+    /// for a four-finger swipe, unless the first one is dragging a window (or another grab
+    /// runs). On `true` the caller cancels niri's grab, which then ends without side effects.
+    fn touch_overview_take_over(&mut self, time: Duration) -> bool {
+        if self.niri.touch_tracker.points.len() < 4
+            || !self.niri.layout.is_overview_open()
+            || self.touch_gestures_blocked_by_ui()
+        {
+            return false;
+        }
+        let Some(handle) = self.niri.seat.get_touch() else {
+            return false;
+        };
+        let free = !has_touch_grab(&handle)
+            || handle
+                .with_grab(|_, grab| {
+                    grab.as_any()
+                        .downcast_ref::<TouchOverviewGrab>()
+                        .is_some_and(|grab| grab.take_over(time))
+                })
+                .unwrap_or(false);
+        if free {
+            self.niri.touch_tracker.claim_last_finger(time);
+        }
+        free
     }
 
     /// Whether a touch at `pos` may be part of a Mod + pinch resize: Mod held, on a window,
@@ -1254,14 +1293,13 @@ impl State {
             self.touch_gesture_end(None, "stale (no touch event for 5 s)");
         }
         if let Some(lifted) = self.niri.touch_tracker.lifted_at {
-            // The overview is open because of this very gesture.
-            let own_overview = self.niri.touch_tracker.mode == Some(TouchMode::Overview)
-                && !self.touch_gestures_blocked_by_ui();
+            // The overview does not end a gesture: it may be open because of this very one.
+            let go_on = !self.touch_gestures_blocked_by_ui() && !self.touch_is_grabbed();
             let gap = time.saturating_sub(lifted);
             if gap > TOUCH_DROPOUT_GRACE {
                 // The grace timer did not get to run before this event.
                 self.touch_gesture_end(Some(lifted), "lifted (grace time over)");
-            } else if !allow && !own_overview {
+            } else if !go_on {
                 self.touch_gesture_end(Some(lifted), "lifted (gestures not allowed now)");
             } else {
                 self.touch_grace_timer_cancel();
@@ -1269,9 +1307,14 @@ impl State {
         }
         let mod_window = self.touch_mod_window(pos);
         self.touch_gesture_flush_for(slot, time);
-        self.niri
+        let verdict = self
+            .niri
             .touch_tracker
-            .down_with(slot, pos, time, plane, edge, allow, mod_window)
+            .down_with(slot, pos, time, plane, edge, allow, mod_window);
+        if verdict == TouchVerdict::Deliver && self.touch_overview_take_over(time) {
+            return TouchVerdict::Claim;
+        }
+        verdict
     }
 
     pub fn touch_gesture_motion(
@@ -1514,7 +1557,11 @@ impl State {
                 .map(|(id, _)| id);
             let kind = classify_touch(fingers, acc, canvas_ws.is_some(), mod_pinch);
             let input_time = InputTime::from_micros(time.as_micros() as u64);
+            let vertical = matches!(kind, TouchKind::SwipeUp | TouchKind::SwipeDown);
             match kind {
+                _ if !vertical && self.niri.layout.is_overview_open() => {
+                    why = "in the overview only vertical 4-finger swipes work";
+                }
                 TouchKind::PinchResize => {
                     // The window under the fingers, else under the first finger.
                     let window = self

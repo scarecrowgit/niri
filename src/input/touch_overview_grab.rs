@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::time::Duration;
 
 use smithay::backend::input::InputTime;
@@ -31,6 +32,8 @@ pub struct TouchOverviewGrab {
     workspace_matched_narrow: bool,
     window: Option<Window>,
     gesture: GestureState,
+    /// ashd: when a four-finger swipe took over the touch ([`Self::take_over`]).
+    taken_over_at: Cell<Option<Duration>>,
 
     // Accumulated and applied in frame().
     new_location: Point<f64, Logical>,
@@ -67,9 +70,26 @@ impl TouchOverviewGrab {
             workspace_matched_narrow,
             window,
             gesture: GestureState::Recognizing,
+            taken_over_at: Cell::new(None),
             new_location: location,
             event_timestamp: None,
         }
+    }
+
+    /// ashd: whether the grab is dragging a window.
+    pub fn is_move(&self) -> bool {
+        matches!(self.gesture, GestureState::InteractiveMove)
+    }
+
+    /// ashd: lets a four-finger swipe take the touch over at `time`, by cancelling the grab next:
+    /// it then ends without tapping anything, its scroll snapping as if the finger had stopped.
+    /// Refused (`false`) while the grab drags a window.
+    pub fn take_over(&self, time: Duration) -> bool {
+        if self.is_move() {
+            return false;
+        }
+        self.taken_over_at.set(Some(time));
+        true
     }
 
     fn on_frame(&mut self, data: &mut State) -> bool {
@@ -177,7 +197,11 @@ impl TouchOverviewGrab {
 
     fn on_ungrab(&mut self, state: &mut State) {
         let layout = &mut state.niri.layout;
+        // ashd: a release long after the last movement has no velocity.
+        let taken_over = self.taken_over_at.get();
+        let release = taken_over.map(|time| time + Duration::from_secs(1));
         match self.gesture {
+            GestureState::Recognizing if taken_over.is_some() => (), // ashd
             GestureState::Recognizing => {
                 // Tap to activate.
                 layout.focus_output(&self.output);
@@ -215,10 +239,10 @@ impl TouchOverviewGrab {
                 }
             }
             GestureState::ViewOffset => {
-                layout.view_offset_gesture_end(Some(false));
+                layout.view_offset_gesture_end_at(Some(false), release); // ashd: release
             }
             GestureState::WorkspaceSwitch => {
-                layout.workspace_switch_gesture_end(Some(false));
+                layout.workspace_switch_gesture_end_at(Some(false), release); // ashd: release
             }
             GestureState::InteractiveMove => {
                 layout.interactive_move_end(self.window.as_ref().unwrap());

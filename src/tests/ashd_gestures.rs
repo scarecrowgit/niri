@@ -11,6 +11,7 @@ use wayland_client::protocol::wl_surface::WlSurface;
 
 use super::*;
 use crate::input::gesture_ext::{TouchMode, TouchVerdict};
+use crate::input::touch_overview_grab::TouchOverviewGrab;
 use crate::tests::test_input_backend::{
     TestGestureEvent, TestInputBackend, TestKeyboardKeyEvent, TestTouchEvent,
 };
@@ -1058,6 +1059,322 @@ fn touch_four_finger_swipe_down_with_the_overview_closed_changes_nothing() {
     four_fingers_up(&mut f, 89);
     grace_expires(&mut f);
     assert!(!f.niri().layout.is_overview_open());
+}
+
+/// Finger `n` lands, in a touch frame of its own, through `on_touch_*`.
+fn finger_down(f: &mut Fixture, t: u64, n: u32, (x, y): (f64, f64)) {
+    let state = f.niri_state();
+    state.process_input_event(InputEvent::<TestInputBackend>::TouchDown {
+        event: touch_event(t, n, x, y),
+    });
+    state.process_input_event(InputEvent::<TestInputBackend>::TouchFrame {
+        event: touch_event(t, n, x, y),
+    });
+}
+
+/// The first `count` fingers of [`hand`] move to `by` from where they landed, in one frame.
+fn hand_move(f: &mut Fixture, t: u64, count: u32, first: (f64, f64), by: (f64, f64)) {
+    let state = f.niri_state();
+    for n in 0..count {
+        let (x, y) = hand(first, n);
+        state.process_input_event(InputEvent::<TestInputBackend>::TouchMotion {
+            event: touch_event(t, n, x + by.0, y + by.1),
+        });
+    }
+    state.process_input_event(InputEvent::<TestInputBackend>::TouchFrame {
+        event: touch_event(t, 0, 0., 0.),
+    });
+}
+
+/// The first `count` fingers lift one after the other, 3 ms apart.
+fn hand_up(f: &mut Fixture, t: u64, count: u32) {
+    let state = f.niri_state();
+    for n in 0..count {
+        let t = t + 3 * u64::from(n);
+        state.process_input_event(InputEvent::<TestInputBackend>::TouchUp {
+            event: touch_event(t, n, 0., 0.),
+        });
+        state.process_input_event(InputEvent::<TestInputBackend>::TouchFrame {
+            event: touch_event(t, n, 0., 0.),
+        });
+    }
+}
+
+/// Where finger `n` of a hand lands whose first finger is at `first`.
+fn hand((x, y): (f64, f64), n: u32) -> (f64, f64) {
+    (x + 90. * f64::from(n), y)
+}
+
+/// The first `count` fingers land one after the other, 4 ms apart, the first one at time `t`.
+fn hand_down(f: &mut Fixture, t: u64, count: u32, first: (f64, f64)) {
+    for n in 0..count {
+        finger_down(f, t + 4 * u64::from(n), n, hand(first, n));
+    }
+}
+
+/// The overview, open, with a touchscreen: the active workspace 0 is empty, workspace 1 below
+/// has the window. Returns a point on the window.
+fn set_up_overview() -> (Fixture, ClientId, (f64, f64)) {
+    let (mut f, id, _) = set_up("strip");
+    f.niri().seat.add_touch();
+    f.niri().layout.move_to_workspace_down(false);
+    f.niri().layout.open_overview();
+    f.niri_complete_animations();
+    assert_eq!(active_ws_idx(&mut f), 0);
+    let on_window = (0..192)
+        .flat_map(|x| (0..108).map(move |y| (f64::from(x) * 10. + 5., f64::from(y) * 10. + 5.)))
+        .find(|pos| f.niri().window_under((*pos).into()).is_some())
+        .expect("the window shows in the overview");
+    (f, id, on_window)
+}
+
+/// Nothing but the overview: no touch grab, no gesture of another kind left behind, the
+/// workspace with the window not activated.
+#[track_caller]
+fn assert_only_overview(f: &mut Fixture) {
+    assert!(!f.niri().seat.get_touch().unwrap().is_grabbed());
+    let output = f.niri_output(1);
+    let mon = f.niri().layout.monitor_for_output(&output).unwrap();
+    assert!(!mon.has_workspace_switch_gesture());
+    assert!(!mon
+        .active_workspace_ref()
+        .scrolling()
+        .has_view_offset_gesture());
+    assert_eq!(mon.active_workspace_idx(), 0);
+}
+
+fn touch_drags_window(f: &mut Fixture) -> bool {
+    let touch = f.niri().seat.get_touch().unwrap();
+    touch
+        .with_grab(|_, grab| {
+            grab.as_any()
+                .downcast_ref::<TouchOverviewGrab>()
+                .is_some_and(TouchOverviewGrab::is_move)
+        })
+        .unwrap_or(false)
+}
+
+#[test]
+fn touch_four_finger_swipe_down_closes_gradually() {
+    let (mut f, _, on_window) = set_up_overview();
+    // The first finger lands on the window: a tap there would activate it.
+    hand_down(&mut f, 1, 4, on_window);
+    assert_only_overview(&mut f);
+    assert_progress(&mut f, 1.);
+    hand_move(&mut f, 21, 4, on_window, (0., 10.));
+    hand_move(&mut f, 29, 4, on_window, (0., 20.));
+    assert_eq!(f.niri().touch_tracker.mode, Some(TouchMode::Overview));
+    assert_progress(&mut f, 1. - 20. / OVERVIEW_SWIPE);
+    for i in 3..=20u32 {
+        hand_move(
+            &mut f,
+            13 + 8 * u64::from(i),
+            4,
+            on_window,
+            (0., 10. * f64::from(i)),
+        );
+    }
+    assert!(f.niri().layout.is_overview_open());
+    assert_progress(&mut f, 1. - 200. / OVERVIEW_SWIPE);
+    hand_up(&mut f, 181, 4);
+    grace_expires(&mut f);
+    f.niri_complete_animations();
+    assert!(!f.niri().layout.is_overview_open());
+    assert_progress(&mut f, 0.);
+    assert_only_overview(&mut f);
+    assert!(f.niri().touch_tracker.is_idle());
+}
+
+#[test]
+fn touch_four_finger_swipe_down_taken_back_stays_open() {
+    let (mut f, _, on_window) = set_up_overview();
+    hand_down(&mut f, 1, 4, on_window);
+    for i in 1..=20u32 {
+        let y = 10. * f64::from(i);
+        hand_move(&mut f, 13 + 8 * u64::from(i), 4, on_window, (0., y));
+    }
+    assert!(overview_progress(&mut f) < 0.5);
+    for i in 1..=20u32 {
+        let y = 200. - 10. * f64::from(i);
+        hand_move(&mut f, 173 + 8 * u64::from(i), 4, on_window, (0., y));
+    }
+    hand_up(&mut f, 341, 4);
+    grace_expires(&mut f);
+    f.niri_complete_animations();
+    assert!(f.niri().layout.is_overview_open());
+    assert_progress(&mut f, 1.);
+    assert_only_overview(&mut f);
+}
+
+#[test]
+fn touch_four_finger_swipe_down_flick_closes() {
+    let (mut f, _, on_window) = set_up_overview();
+    hand_down(&mut f, 1, 4, on_window);
+    // Less than half the way, but fast.
+    for i in 1..=5u32 {
+        let y = 20. * f64::from(i);
+        hand_move(&mut f, 13 + 8 * u64::from(i), 4, on_window, (0., y));
+    }
+    assert!(overview_progress(&mut f) > 0.6);
+    hand_up(&mut f, 61, 4);
+    grace_expires(&mut f);
+    f.niri_complete_animations();
+    assert!(!f.niri().layout.is_overview_open());
+    assert_only_overview(&mut f);
+}
+
+#[test]
+fn touch_four_finger_swipe_down_in_the_overview_fires_bind_once() {
+    let (mut f, id, surface) = set_up_with(
+        "strip",
+        r#"
+        binds {
+            TouchscreenSwipe4Down { set-column-width "+100"; }
+        }
+        "#,
+    );
+    f.niri().seat.add_touch();
+    let before = last_size(&mut f, id, &surface).0;
+    f.niri().layout.open_overview();
+    f.niri_complete_animations();
+    let first = (700., 400.);
+    hand_down(&mut f, 1, 4, first);
+    for i in 1..=20u32 {
+        let y = 10. * f64::from(i);
+        hand_move(&mut f, 13 + 8 * u64::from(i), 4, first, (0., y));
+    }
+    assert_eq!(f.niri().touch_tracker.mode, Some(TouchMode::Fired));
+    hand_up(&mut f, 181, 4);
+    grace_expires(&mut f);
+    f.double_roundtrip(id);
+    let after = last_size(&mut f, id, &surface).0;
+    assert_eq!(after - before, 100, "{before} -> {after}");
+    // The bind ran instead of closing the overview.
+    assert!(f.niri().layout.is_overview_open());
+    assert_progress(&mut f, 1.);
+}
+
+#[test]
+fn touch_four_finger_swipe_down_survives_a_dropout() {
+    let (mut f, _, on_window) = set_up_overview();
+    hand_down(&mut f, 1, 4, on_window);
+    // All contacts vanish for a few frames before the swipe is decided, and again after.
+    hand_move(&mut f, 21, 4, on_window, (0., 10.));
+    hand_up(&mut f, 29, 4);
+    hand_down(&mut f, 50, 4, (on_window.0, on_window.1 + 10.));
+    assert_only_overview(&mut f);
+    for i in 2..=6u32 {
+        let y = 10. * f64::from(i);
+        hand_move(&mut f, 54 + 8 * u64::from(i), 4, on_window, (0., y));
+    }
+    assert_progress(&mut f, 1. - 60. / OVERVIEW_SWIPE);
+    hand_up(&mut f, 110, 4);
+    hand_down(&mut f, 131, 4, (on_window.0, on_window.1 + 60.));
+    hand_move(&mut f, 151, 4, on_window, (0., 80.));
+    assert_eq!(f.niri().touch_tracker.mode, Some(TouchMode::Overview));
+    assert_progress(&mut f, 1. - 80. / OVERVIEW_SWIPE);
+    assert_only_overview(&mut f);
+}
+
+#[test]
+fn touch_four_finger_swipe_down_ends_the_scroll_of_the_first_finger() {
+    // The first finger is quick enough to start switching workspaces before the others land.
+    // That ends where it began, however fast the finger was.
+    let (mut f, _, on_window) = set_up_overview();
+    f.niri().clock.set_unadjusted(ms(33));
+    finger_down(&mut f, 1, 0, on_window);
+    for i in 1..=3u32 {
+        let y = -15. * f64::from(i);
+        hand_move(&mut f, 1 + 8 * u64::from(i), 1, on_window, (0., y));
+    }
+    let output = f.niri_output(1);
+    let mon = f.niri().layout.monitor_for_output(&output).unwrap();
+    assert!(mon.has_workspace_switch_gesture());
+    for n in 1..4 {
+        finger_down(&mut f, 27 + 2 * u64::from(n), n, hand(on_window, n));
+    }
+    assert_only_overview(&mut f);
+    assert!(f.niri().layout.is_overview_open());
+}
+
+#[test]
+fn touch_four_finger_horizontal_swipe_in_the_overview_does_nothing() {
+    let (mut f, _, on_window) = set_up_overview();
+    hand_down(&mut f, 1, 4, on_window);
+    for i in 1..=20u32 {
+        let x = 10. * f64::from(i);
+        hand_move(&mut f, 13 + 8 * u64::from(i), 4, on_window, (x, 0.));
+    }
+    assert_eq!(f.niri().touch_tracker.mode, Some(TouchMode::Ignore));
+    hand_up(&mut f, 181, 4);
+    grace_expires(&mut f);
+    assert!(f.niri().layout.is_overview_open());
+    assert_progress(&mut f, 1.);
+    assert_only_overview(&mut f);
+}
+
+#[test]
+fn touch_up_to_three_fingers_in_the_overview_are_unchanged() {
+    for count in 1..=3 {
+        // A vertical swipe switches workspaces with the first finger.
+        let (mut f, _, _) = set_up_overview();
+        let first = (700., 1000.);
+        hand_down(&mut f, 1, count, first);
+        assert!(!f.niri().touch_tracker.claimed, "{count}");
+        for i in 1..=18u32 {
+            let y = -40. * f64::from(i);
+            hand_move(&mut f, 13 + 8 * u64::from(i), count, first, (0., y));
+        }
+        let output = f.niri_output(1);
+        let mon = f.niri().layout.monitor_for_output(&output).unwrap();
+        assert!(mon.has_workspace_switch_gesture(), "{count}");
+        hand_up(&mut f, 165, count);
+        assert_eq!(active_ws_idx(&mut f), 1, "{count}");
+        assert!(f.niri().layout.is_overview_open(), "{count}");
+        assert!(!f.niri().touch_tracker.claimed, "{count}");
+
+        // A tap on a window picks it.
+        let (mut f, _, on_window) = set_up_overview();
+        hand_down(&mut f, 1, count, on_window);
+        hand_up(&mut f, 40, count);
+        assert_eq!(active_ws_idx(&mut f), 1, "{count}");
+        assert!(!f.niri().layout.is_overview_open(), "{count}");
+    }
+}
+
+#[test]
+fn touch_window_drag_in_the_overview_wins_over_four_fingers() {
+    let (mut f, _, on_window) = set_up_overview();
+    finger_down(&mut f, 1, 0, on_window);
+    // Long press, then the drag.
+    hand_move(&mut f, 520, 1, on_window, (0., 1.));
+    assert!(touch_drags_window(&mut f));
+    for i in 1..=5u32 {
+        let y = -30. * f64::from(i);
+        hand_move(&mut f, 520 + 8 * u64::from(i), 1, on_window, (0., y));
+    }
+    for n in 1..5 {
+        finger_down(&mut f, 565 + 4 * u64::from(n), n, hand(on_window, n));
+        assert!(touch_drags_window(&mut f), "finger {n}");
+    }
+    assert!(!f.niri().touch_tracker.claimed);
+    for i in 1..=10u32 {
+        let y = -150. + 10. * f64::from(i);
+        hand_move(&mut f, 585 + 8 * u64::from(i), 5, on_window, (0., y));
+    }
+    assert!(touch_drags_window(&mut f));
+    let output = f.niri_output(1);
+    assert!(f
+        .niri()
+        .layout
+        .interactive_move_is_moving_above_output(&output));
+    assert_progress(&mut f, 1.);
+    hand_up(&mut f, 680, 5);
+    assert!(!f
+        .niri()
+        .layout
+        .interactive_move_is_moving_above_output(&output));
+    assert!(f.niri().layout.is_overview_open());
 }
 
 #[test]

@@ -5189,11 +5189,15 @@ impl State {
         self.niri.touch_tracker.mark_cancelled();
         // The implicit `TouchDownGrab` of the delivered fingers is not in the way: its cancel
         // cancels them at the client and ends it. Neither is the Mod + touch window move of the
-        // first finger of a Mod + pinch: its cancel ends the move.
-        let move_grab = handle
-            .with_grab(|_, grab| grab.as_any().is::<MoveGrab>())
+        // first finger of a Mod + pinch: its cancel ends the move. Nor the overview touch a
+        // four-finger swipe took over.
+        let ours = handle
+            .with_grab(|_, grab| {
+                let grab = grab.as_any();
+                grab.is::<MoveGrab>() || grab.is::<TouchOverviewGrab>()
+            })
             .unwrap_or(false);
-        if slots.is_empty() || (gesture_ext::has_touch_grab(handle) && !move_grab) {
+        if slots.is_empty() || (gesture_ext::has_touch_grab(handle) && !ours) {
             return;
         }
         for (slot, location) in slots {
