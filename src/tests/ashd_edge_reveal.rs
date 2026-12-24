@@ -164,6 +164,26 @@ fn edge_push_reveals_and_leaving_hides() {
 }
 
 #[test]
+fn edge_with_a_dwell_of_its_own() {
+    // The left edge waits, whatever `dwell-ms` (0 here) says.
+    let (mut f, id) = set_up("left-dwell-ms 60000");
+    open_rail(&mut f, id, "rail");
+    let win = open_window(&mut f, id);
+    fullscreen_focused(&mut f, id, &win);
+    move_pointer(&mut f, id, 0, 500);
+    f.double_roundtrip(id);
+    assert_eq!(rail_placement(&mut f), None);
+
+    // Another edge's dwell does not concern it.
+    let (mut f, id) = set_up("bottom-dwell-ms 60000");
+    open_rail(&mut f, id, "rail");
+    let win = open_window(&mut f, id);
+    fullscreen_focused(&mut f, id, &win);
+    move_pointer(&mut f, id, 0, 500);
+    assert!(rail_placement(&mut f).is_some_and(|p| p.above));
+}
+
+#[test]
 fn held_button_blocks_the_reveal() {
     let (mut f, id) = set_up("");
     open_rail(&mut f, id, "rail");

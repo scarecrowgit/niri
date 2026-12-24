@@ -1353,6 +1353,7 @@ actions and in `refresh`, new-window redirect, `remove_window` keeps origins), `
 edge-reveal {
     on                              // off by default
     dwell-ms 150
+    left-dwell-ms 600               // optional, per edge: left-, right-, top-, bottom-dwell-ms
     hide-delay-ms 400
     namespace "^ashd-(rail|bar)$"   // optional filter
 }
@@ -1380,6 +1381,10 @@ namespace filter is optional. Module docs: `src/edge_reveal.rs`.
   push past the edge only exists as relative motion, which tablets, touch and absolute
   pointers don't produce; resting at the edge works for every device, and a graze leaves before
   the dwell is over. `dwell-ms 0` reveals on contact.
+- `left-dwell-ms`, `right-dwell-ms`, `top-dwell-ms` and `bottom-dwell-ms` give one edge a dwell of
+  its own; without them the edge uses `dwell-ms`. For an edge where fullscreen applications have
+  controls (a sidebar on the left): the pointer often stops there on its way to them, so the panel
+  should wait longer. `hide-delay-ms` is the same for all edges.
 - The slide is a per-edge animation (`animations { edge-reveal }`, frame-rate independent,
   honours `animations { off; }` and `slowdown`); the edge state machine is plain data
   (`EdgeTrigger`) with deadlines that wake the event loop while the pointer rests.
@@ -1396,10 +1401,10 @@ the workspace elements and stay below). Hit-testing (`contents_under`,
 `is_sticky_obscured_under`) uses the same offsets; popup grabs from a revealed panel are allowed.
 
 Tests: `src/edge_reveal.rs` (state machine: dwell, graze, leaving and hide delay, coming back,
-constraint / button blocking, uncovered reset, zero dwell, anchor → edge, edge touch and slide
-offsets) and `src/tests/ashd_edge_reveal.rs` (client level: edge push reveals and gets the
-pointer, clicking keeps it, leaving hides it; a held button blocks it; namespace filter; not
-covered is untouched; off by default).
+constraint / button blocking, uncovered reset, zero dwell, dwell per edge, anchor → edge, edge touch
+and slide offsets) and `src/tests/ashd_edge_reveal.rs` (client level: edge push reveals and gets the
+pointer, clicking keeps it, leaving hides it; a held button blocks it; an edge's own dwell;
+namespace filter; not covered is untouched; off by default).
 
 ## Smooth fullscreen transitions
 

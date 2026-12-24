@@ -3236,6 +3236,10 @@ mod tests {
             edge_reveal: EdgeReveal {
                 on: false,
                 dwell_ms: 150,
+                left_dwell_ms: None,
+                right_dwell_ms: None,
+                top_dwell_ms: None,
+                bottom_dwell_ms: None,
                 hide_delay_ms: 400,
                 namespace: None,
             },

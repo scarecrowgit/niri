@@ -4,6 +4,8 @@
 //! edge-reveal {
 //!     on                          // off by default
 //!     dwell-ms 150                // how long the pointer must rest against the edge
+//!     left-dwell-ms 600           // optional, per edge: left-, right-, top-, bottom-dwell-ms
+//!                                 // (dwell-ms where absent)
 //!     hide-delay-ms 400           // how long after the pointer left the surface it slides out
 //!     namespace "^ashd-(rail|bar)$" // optional: only layer surfaces with a matching namespace
 //! }
@@ -26,7 +28,12 @@ use crate::utils::{MergeWith, RegexEq};
 #[derive(Debug, Clone, PartialEq)]
 pub struct EdgeReveal {
     pub on: bool,
+    /// The dwell of every edge without one of its own below.
     pub dwell_ms: u16,
+    pub left_dwell_ms: Option<u16>,
+    pub right_dwell_ms: Option<u16>,
+    pub top_dwell_ms: Option<u16>,
+    pub bottom_dwell_ms: Option<u16>,
     pub hide_delay_ms: u16,
     pub namespace: Option<RegexEq>,
 }
@@ -36,6 +43,10 @@ impl Default for EdgeReveal {
         Self {
             on: false,
             dwell_ms: 150,
+            left_dwell_ms: None,
+            right_dwell_ms: None,
+            top_dwell_ms: None,
+            bottom_dwell_ms: None,
             hide_delay_ms: 400,
             namespace: None,
         }
@@ -51,6 +62,14 @@ pub struct EdgeRevealPart {
     #[knuffel(child, unwrap(argument))]
     pub dwell_ms: Option<u16>,
     #[knuffel(child, unwrap(argument))]
+    pub left_dwell_ms: Option<u16>,
+    #[knuffel(child, unwrap(argument))]
+    pub right_dwell_ms: Option<u16>,
+    #[knuffel(child, unwrap(argument))]
+    pub top_dwell_ms: Option<u16>,
+    #[knuffel(child, unwrap(argument))]
+    pub bottom_dwell_ms: Option<u16>,
+    #[knuffel(child, unwrap(argument))]
     pub hide_delay_ms: Option<u16>,
     #[knuffel(child, unwrap(argument, str))]
     pub namespace: Option<RegexEq>,
@@ -63,6 +82,13 @@ impl MergeWith<EdgeRevealPart> for EdgeReveal {
             self.on = false;
         }
         merge_clone!((self, part), dwell_ms, hide_delay_ms);
+        merge_clone_opt!(
+            (self, part),
+            left_dwell_ms,
+            right_dwell_ms,
+            top_dwell_ms,
+            bottom_dwell_ms,
+        );
         if part.namespace.is_some() {
             self.namespace.clone_from(&part.namespace);
         }
@@ -135,5 +161,55 @@ mod tests {
         assert!(ns.0.is_match("ashd-rail"));
         assert!(!ns.0.is_match("ashd-scratchpad"));
         assert!(!config.animations.edge_reveal.0.off);
+    }
+
+    #[test]
+    fn parse_per_edge_dwell() {
+        let config = Config::parse_mem("edge-reveal { on; dwell-ms 200; }").unwrap();
+        let reveal = &config.edge_reveal;
+        assert_eq!(reveal.dwell_ms, 200);
+        assert_eq!(reveal.left_dwell_ms, None);
+        assert_eq!(reveal.right_dwell_ms, None);
+        assert_eq!(reveal.top_dwell_ms, None);
+        assert_eq!(reveal.bottom_dwell_ms, None);
+
+        let config = Config::parse_mem(
+            r#"
+            edge-reveal {
+                on
+                left-dwell-ms 600
+                right-dwell-ms 500
+                top-dwell-ms 0
+                bottom-dwell-ms 100
+            }
+            "#,
+        )
+        .unwrap();
+        let reveal = &config.edge_reveal;
+        assert_eq!(reveal.dwell_ms, 150);
+        assert_eq!(reveal.left_dwell_ms, Some(600));
+        assert_eq!(reveal.right_dwell_ms, Some(500));
+        assert_eq!(reveal.top_dwell_ms, Some(0));
+        assert_eq!(reveal.bottom_dwell_ms, Some(100));
+    }
+
+    #[test]
+    fn merge_per_edge_dwell() {
+        use super::{EdgeReveal, EdgeRevealPart};
+        use crate::utils::MergeWith;
+
+        let mut reveal = EdgeReveal::default();
+        reveal.merge_with(&EdgeRevealPart {
+            left_dwell_ms: Some(600),
+            ..Default::default()
+        });
+        // A later part without the option keeps it.
+        reveal.merge_with(&EdgeRevealPart {
+            dwell_ms: Some(100),
+            ..Default::default()
+        });
+        assert_eq!(reveal.dwell_ms, 100);
+        assert_eq!(reveal.left_dwell_ms, Some(600));
+        assert_eq!(reveal.bottom_dwell_ms, None);
     }
 }

@@ -5,7 +5,8 @@
 //! covered. With `edge-reveal`:
 //!
 //! - resting the pointer against an output edge for `dwell-ms` slides that edge's panels in above
-//!   the fullscreen window, where they take pointer input as usual;
+//!   the fullscreen window, where they take pointer input as usual (`left-dwell-ms` and so on give
+//!   one edge a dwell of its own);
 //! - they slide out `hide-delay-ms` after the pointer left them (and the edge), unless a layer
 //!   surface has the keyboard focus or the pointer (a popup the panel opened, say);
 //! - nothing triggers while the focused client holds an active pointer constraint (a game's locked
@@ -26,6 +27,7 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
+use niri_config::edge_reveal::EdgeReveal;
 use smithay::desktop::{layer_map_for_output, LayerSurface};
 use smithay::output::Output;
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
@@ -71,6 +73,17 @@ impl Edge {
             }
         }
         found
+    }
+
+    /// How long the pointer must rest against this edge: its own dwell, else `dwell-ms`.
+    pub fn dwell(self, config: &EdgeReveal) -> Duration {
+        let own = match self {
+            Edge::Left => config.left_dwell_ms,
+            Edge::Right => config.right_dwell_ms,
+            Edge::Top => config.top_dwell_ms,
+            Edge::Bottom => config.bottom_dwell_ms,
+        };
+        Duration::from_millis(u64::from(own.unwrap_or(config.dwell_ms)))
     }
 
     /// Whether `pos` (output-local) rests against this edge of an output of `size`.
@@ -349,7 +362,7 @@ impl State {
         let niri = &mut self.niri;
         let config = niri.config.borrow();
         let enabled = config.edge_reveal.on;
-        let dwell = Duration::from_millis(u64::from(config.edge_reveal.dwell_ms));
+        let dwells = Edge::ALL.map(|edge| edge.dwell(&config.edge_reveal));
         let hide_delay = Duration::from_millis(u64::from(config.edge_reveal.hide_delay_ms));
         let anim_config = config.animations.edge_reveal.0;
         drop(config);
@@ -432,6 +445,7 @@ impl State {
                     blocked,
                     keep: over_panel || layer_keyboard || pointer_on_other_layer,
                 };
+                let dwell = dwells[edge.idx()];
                 let slide = &mut state.edges[edge.idx()];
                 let shown = slide.trigger.update(input, dwell, hide_delay);
                 if let Some(d) = slide.trigger.deadline(dwell, hide_delay) {
@@ -591,6 +605,30 @@ mod tests {
     fn zero_dwell_reveals_right_away() {
         let mut t = EdgeTrigger::default();
         assert!(t.update(at(0, true), Duration::ZERO, HIDE));
+    }
+
+    #[test]
+    fn dwell_per_edge() {
+        let mut config = EdgeReveal::default();
+        for edge in Edge::ALL {
+            assert_eq!(edge.dwell(&config), ms(150));
+        }
+
+        // One edge of its own, the others keep `dwell-ms`; 0 is a value, not "absent".
+        config.dwell_ms = 200;
+        config.left_dwell_ms = Some(600);
+        config.top_dwell_ms = Some(0);
+        assert_eq!(
+            Edge::ALL.map(|e| e.dwell(&config)),
+            [600, 200, 0, 200].map(ms)
+        );
+
+        config.right_dwell_ms = Some(300);
+        config.bottom_dwell_ms = Some(100);
+        assert_eq!(
+            Edge::ALL.map(|e| e.dwell(&config)),
+            [600, 300, 0, 100].map(ms)
+        );
     }
 
     #[test]
