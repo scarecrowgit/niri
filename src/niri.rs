@@ -1311,6 +1311,10 @@ impl State {
             // Electron) undid the switch.
             let active_output = self.niri.layout.active_output().cloned();
             self.niri.layout.activate_window(&window);
+            // ashd: a choice is a way out of the overview in rows, as Enter and a click there are.
+            if self.niri.layout.is_overview_in_rows() {
+                self.niri.layout.close_overview();
+            }
             self.niri.layer_shell_on_demand_focus = None;
 
             // focus_window() will warp the cursor to the window only when the keyboard focus is on

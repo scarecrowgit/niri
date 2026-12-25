@@ -2549,7 +2549,7 @@ recent-windows {
         key-font "Geist Mono"
         text-color "#808080"
         active-text-color "#FFFFFF"     // title and icon of the chosen window
-        icon "M5 4h14a2 2 0 0 1 2 2v12z" app-id="kitty"  // path data of an SVG, box 24 x 24
+        icon "M5 4h14a2 2 0 0 1 2 2v12z" app-id="^kitty$"  // path data of an SVG, box 24 x 24
         icon "M5 5h14v14H5z"            // for all other apps; without it they have none
         key "Tab" "Next"                // hints, as written: they bind nothing
         key "Esc" "Stay here"
@@ -2579,8 +2579,9 @@ recent-windows {
 ```
 
 The defaults are the values of the first block, with the fonts `sans` and `monospace` and without icons
-and keys. In a later block `icon`s add up (the last one for an app counts) and `key`s replace the earlier
-ones. A path that cannot be read is an error of the config. It is drawn as a line 1.6 wide with round
+and keys. `app-id` is a regular expression and the first icon that matches counts, those of a later block
+before the earlier ones: the list of `overview { rows {} }` can be used as it is. `key`s of a later block
+replace the earlier ones. A path that cannot be read is an error of the config. It is drawn as a line 1.6 wide with round
 ends, not filled. All commands of path data work; other SVG elements have to be written as a path.
 
 ### Behaviour
@@ -2813,3 +2814,29 @@ has to say so with `SetOverviewAim`, or the frame is on another window than the 
 | `src/niri.rs` | one background under the backdrop |
 | `src/input/{mod,gesture_ext,touch_overview_grab,canvas_actions}.rs` | calls into `rows_ext` |
 | `src/layout/tests/overview/in_rows.rs`, `src/tests/ashd_rows.rs` (new), `src/layout/tests.rs` | tests (`cargo test rows`); rows in the randomized tests |
+
+## Light, band and rows together
+
+There is one light at a time, whatever is open:
+
+| | frame and glow | beam |
+| --- | --- | --- |
+| desktop | the focused window | to it |
+| a surface of the shell has the keyboard | none | dimmed |
+| band of the switcher over the desktop | the choice in the band | dimmed, to the focused window |
+| overview in rows, also with the shell's search field | the aimed window | to it |
+| a search without a match | none | none |
+| band over the overview in rows | the choice in the band | dimmed, to the aimed window |
+| a window is dragged | the dragged window | none |
+
+- The band is over everything, so it wins. Under it the aim stays where it is, with its white caption and an
+  outline like the other windows: the pointer does not move it, a search or `SetOverviewAim` over IPC does. The keys belong to the band.
+- A choice in the band focuses that window and closes the overview in rows, as Enter and a click there do.
+  Escape closes only the band, and the light goes back to the aim. The vertical overview stays open after a
+  choice, as upstream.
+- The band starts from the last used windows, not from the aim.
+- An overview that opens under the band (over IPC: the keys and gestures for it do not work then) gets its
+  light when the band has faded out.
+- The light is the one of `focus-frame`. A band without a `frame` covers nothing.
+
+Tests: `src/tests/ashd_together.rs` (`cargo test together`).

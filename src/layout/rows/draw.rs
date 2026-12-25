@@ -253,6 +253,9 @@ impl<W: LayoutElement> Monitor<W> {
             // The frame, or the ring, is there instead. Not on one that covers the screen.
             let has_light = !tile.options().layout.focus_frame.off || !tile.focus_ring().is_off();
             let is_lit = tile.takes_light(false) || (!self.overview_open && self.is_active(window));
+            // The light is in the switcher.
+            let is_covered = !tile.options().layout.focus_frame.off && !tile.focus_frame().is_lit();
+            let is_lit = is_lit && !is_covered;
             let color = match tile.sizing_mode() {
                 SizingMode::Normal if is_lit && has_light => continue,
                 _ if is_lit => config.active_color,

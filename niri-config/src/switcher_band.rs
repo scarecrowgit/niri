@@ -18,7 +18,7 @@
 //!         key-font "Geist Mono"
 //!         text-color "#808080"
 //!         active-text-color "#FFFFFF"
-//!         icon "M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-14z" app-id="kitty"
+//!         icon "M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-14z" app-id="^kitty$"
 //!         icon "M3 5h18v14h-18z"
 //!         key "Tab" "Next"
 //!         frame { fade top=0.8 bottom=0.28; }
@@ -33,7 +33,7 @@ use miette::miette;
 
 use crate::appearance::Color;
 use crate::focus_light::{FocusFrame, FocusFramePart};
-use crate::utils::MergeWith;
+use crate::utils::{MergeWith, RegexEq};
 use crate::FloatOrInt;
 
 /// Final config of the band.
@@ -89,11 +89,12 @@ impl Default for SwitcherBand {
 impl SwitcherBand {
     /// The icon for windows of this app, or the one for all others.
     pub fn icon(&self, app_id: Option<&str>) -> Option<&IconPath> {
-        let find = |id: Option<&str>| {
-            let mut icons = self.icons.iter().rev();
-            icons.find(|icon| icon.app_id.as_deref() == id)
+        let is_for_app = |icon: &&BandIcon| {
+            let regex = icon.app_id.as_ref();
+            regex.is_some_and(|regex| app_id.is_some_and(|id| regex.0.is_match(id)))
         };
-        let icon = app_id.and_then(|id| find(Some(id))).or_else(|| find(None));
+        let icon = self.icons.iter().find(is_for_app);
+        let icon = icon.or_else(|| self.icons.iter().find(|icon| icon.app_id.is_none()));
         icon.map(|icon| &icon.path)
     }
 }
@@ -152,21 +153,23 @@ impl MergeWith<SwitcherBandPart> for SwitcherBand {
             active_text_color,
         );
 
-        // Icons add up, the later one for an app counts. The keys are a row of their own.
-        self.icons.extend(part.icons.iter().cloned());
+        // Those of a later block come first, so that they can replace earlier ones, as in the
+        // overview in rows. The keys are a row of their own.
+        self.icons.splice(0..0, part.icons.iter().cloned());
         if !part.keys.is_empty() {
             self.keys.clone_from(&part.keys);
         }
     }
 }
 
-/// An icon for the windows of an app, or without `app-id` for the ones that have none.
+/// An icon for the windows whose app id matches the regular expression, or without `app-id` for the
+/// ones that have none.
 #[derive(knuffel::Decode, Debug, Clone, PartialEq)]
 pub struct BandIcon {
     #[knuffel(argument, str)]
     pub path: IconPath,
-    #[knuffel(property)]
-    pub app_id: Option<String>,
+    #[knuffel(property, str)]
+    pub app_id: Option<RegexEq>,
 }
 
 /// A hint: a key and what it does.
@@ -579,7 +582,8 @@ mod tests {
             line-color "#ff0000"
             font "Geist"
             icon "M0 0h1"
-            icon "M0 0h2" app-id="kitty"
+            icon "M0 0h2" app-id="^kitty$"
+            icon "M0 0h4" app-id="^org\\."
             key "Tab" "Next"
             key "Esc" "Stay here"
             frame { width 2; }
@@ -590,7 +594,7 @@ mod tests {
         band.merge_with(&part(
             r##"
             gap 7
-            icon "M0 0h3" app-id="kitty"
+            icon "M0 0h3" app-id="^kitty$"
             key "Tab" "Weiter"
             "##,
         ));
@@ -602,7 +606,8 @@ mod tests {
 
         let icon = |app_id| band.icon(app_id).unwrap().0[1];
         assert_eq!(icon(Some("kitty")), Line(3., 0.));
-        assert_eq!(icon(Some("other")), Line(1., 0.));
+        assert_eq!(icon(Some("org.gnome.Maps")), Line(4., 0.));
+        assert_eq!(icon(Some("kitty-two")), Line(1., 0.));
         assert_eq!(icon(None), Line(1., 0.));
         let keys: Vec<_> = band.keys.iter().map(|key| key.label.as_str()).collect();
         assert_eq!(keys, ["Weiter"]);

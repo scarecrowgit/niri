@@ -1865,7 +1865,6 @@ impl<W: LayoutElement> Tile<W> {
     }
 
     /// ashd
-    #[cfg(test)]
     pub fn focus_frame(&self) -> &FocusFrame {
         &self.focus_frame
     }
