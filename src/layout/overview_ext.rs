@@ -298,7 +298,12 @@ impl<W: LayoutElement> Tile<W> {
             _ => 1. / (zoom * self.scale()),
         };
         self.focus_ring_mut().set_extra_width(extra, gaps, pixel);
+        let in_rows = match self.options.overview.rows.off {
+            true => 0.,
+            false => share,
+        };
         self.focus_frame_mut().set_zoom(zoom);
+        self.focus_frame_mut().set_in_rows(in_rows);
     }
 
     /// The opacity that the highlight gives to the tile.

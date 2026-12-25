@@ -675,7 +675,7 @@ impl<W: LayoutElement> Tile<W> {
             radius,
             border: border_width,
             scale: self.scale,
-            alpha: 1. - expanded_progress,
+            alpha: self.focus_frame.alpha(expanded_progress),
             glow_alpha: self.opacity(),
         });
 
@@ -1578,7 +1578,7 @@ impl<W: LayoutElement> Tile<W> {
         }
 
         // ashd: the frame of the focused window, over its border.
-        if focus_ring && expanded_progress < 1. {
+        if focus_ring && self.focus_frame.alpha(expanded_progress) > 0. {
             self.focus_frame
                 .render(ctx.renderer, location, &mut |elem| push(elem.into()));
         }

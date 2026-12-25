@@ -12,11 +12,12 @@ impl<W: LayoutElement> ScrollingSpace<W> {
     /// `None` without a window, for a fullscreen or maximized one, and without gaps to run in.
     pub fn beam_anchor(&self) -> Option<BeamAnchor<W::Id>> {
         let col = self.columns.get(self.active_column_idx)?;
-        self.beam_anchor_of(col.tiles[col.active_tile_idx].window().id())
+        self.beam_anchor_of(col.tiles[col.active_tile_idx].window().id(), false)
     }
 
-    /// [`Self::beam_anchor`] for this window.
-    pub fn beam_anchor_of(&self, id: &W::Id) -> Option<BeamAnchor<W::Id>> {
+    /// [`Self::beam_anchor`] for this window; if `covering`, also for a fullscreen or maximized
+    /// one: in the rows of the overview there is room around it.
+    pub fn beam_anchor_of(&self, id: &W::Id, covering: bool) -> Option<BeamAnchor<W::Id>> {
         let gaps = self.options.layout.gaps;
         let mut cols = self.columns.iter().enumerate();
         let (col_idx, tile) = cols.find_map(|(idx, col)| {
@@ -24,7 +25,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
             let tile = tiles.find(|tile| tile.window().id() == id);
             tile.map(|tile| (idx, tile))
         })?;
-        if gaps < 2. || tile.expanded_progress() > 0. {
+        if gaps < 2. || (tile.expanded_progress() > 0. && !covering) {
             return None;
         }
 
