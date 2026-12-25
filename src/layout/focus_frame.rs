@@ -40,6 +40,9 @@ pub struct FocusFrame {
     glow_up: Option<Animation>,
     /// The zoom that the tile is drawn at.
     zoom: f64,
+    /// How far the tile is in the rows of the overview. There a window that covers the screen has
+    /// edges like the others.
+    in_rows: f64,
     frame: Vec<LightPiece>,
     glow: Vec<LightPiece>,
 }
@@ -133,6 +136,7 @@ impl FocusFrame {
             light_up: None,
             glow_up: None,
             zoom: 1.,
+            in_rows: 0.,
             frame: Vec::new(),
             glow: Vec::new(),
         }
@@ -158,6 +162,15 @@ impl FocusFrame {
     /// While it is covered it cannot be lit.
     pub fn set_covered(&mut self, covered: bool) {
         self.covered = covered;
+    }
+
+    pub fn set_in_rows(&mut self, share: f64) {
+        self.in_rows = share.clamp(0., 1.);
+    }
+
+    /// Opacity of the frame around a tile that covers the screen by `expanded`.
+    pub fn alpha(&self, expanded: f64) -> f64 {
+        1. - expanded * (1. - self.in_rows)
     }
 
     /// Lights the frame up, or puts it out, which is immediate.

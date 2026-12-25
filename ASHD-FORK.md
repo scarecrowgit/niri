@@ -2535,7 +2535,7 @@ replace the earlier ones. `animations { off; }` makes the animations immediate.
 | strip, `maximize-column`, tabs | yes | yes |
 | canvas, at any zoom | yes | no: there are no gaps |
 | floating window over a strip | yes | no |
-| fullscreen, maximized to the edges | no | no |
+| fullscreen, maximized to the edges | in the overview in rows | in the overview in rows |
 | empty workspace, scratchpad | no | no |
 | overview | the active window | from the left edge of the screen |
 | dragged window | yes | no |

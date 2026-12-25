@@ -250,16 +250,17 @@ impl<W: LayoutElement> Monitor<W> {
             let Some(tile) = tiles.find(|tile| *tile.window().id() == window.id) else {
                 continue;
             };
-            // The frame, or the ring, is there instead. Not on one that covers the screen.
-            let has_light = !tile.options().layout.focus_frame.off || !tile.focus_ring().is_off();
+            // The frame, or the ring, is there instead. A ring is not on one that covers the screen.
+            let has_ring = tile.sizing_mode() == SizingMode::Normal && !tile.focus_ring().is_off();
+            let has_light = !tile.options().layout.focus_frame.off || has_ring;
             let is_lit = tile.takes_light(false) || (!self.overview_open && self.is_active(window));
             // The light is in the switcher.
             let is_covered = !tile.options().layout.focus_frame.off && !tile.focus_frame().is_lit();
             let is_lit = is_lit && !is_covered;
-            let color = match tile.sizing_mode() {
-                SizingMode::Normal if is_lit && has_light => continue,
-                _ if is_lit => config.active_color,
-                _ => config.outline_color,
+            let color = match is_lit {
+                true if has_light => continue,
+                true => config.active_color,
+                false => config.outline_color,
             };
             let color = faded(color, share * f64::from(tile.dimming_alpha()));
             let above = floating.iter().take_while(|(id, _)| **id != window.id);
