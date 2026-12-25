@@ -1148,7 +1148,8 @@ a current desktop AMD GPU; static canvases are not redrawn (damage is unchanged)
 The interactive-move tile uses the same filter while it is drawn at a canvas zoom below 1
 (`render_interactive_move_for_output` wraps it; the `RescaledTile` output element variant in
 `src/niri.rs` is a `MinifyRenderElement` now), so a window does not change sharpness when it is
-grabbed. Not covered: strip windows in the overview (upstream behaviour, bilinear).
+grabbed. Not covered: strip windows in the vertical overview (upstream behaviour, bilinear); the ones
+in the overview in rows are.
 
 ### Files
 
@@ -2671,6 +2672,8 @@ cells, not by them.
 - **Icons** are paths of 24x24 as in an SVG, from the config, by app id. The compositor has no icons of its
   own; without a match there is a plain window.
 - **Numbers**: 12 px monospace, left of the first caption, the number that `focus-workspace N` takes.
+- **Filter**: the windows are drawn with the filter of zoomed-out canvases ("Zoom-out quality"), or small
+  text would lose its strokes. `canvas { smooth-zoom-out false; }` turns it off here too.
 - **Outline**: a line of 1 px around every window. The own border of the windows is scaled down to nothing.
   Not around the aimed window, which has the frame.
 - **Empty workspaces**: a box with a thin line and "Drop a window here". White, with a brighter line, under

@@ -28,6 +28,7 @@ use super::tile::Tile;
 use super::workspace::{Workspace, WorkspaceId};
 use super::{HitType, InteractiveMoveState, Layout, LayoutElement, SizingMode};
 use crate::animation::Animation;
+use crate::render_helpers::minify::MinifyMode;
 
 mod draw;
 pub mod place;
@@ -349,6 +350,19 @@ impl<W: LayoutElement> Monitor<W> {
 
     pub(super) fn are_rows_moving(&self) -> bool {
         self.is_in_rows() && self.rows.is_moving()
+    }
+
+    /// The filter that windows in rows are drawn with, as on a zoomed-out canvas: the cheaper one
+    /// while anything moves.
+    pub fn rows_filter(&self) -> MinifyMode {
+        if !self.is_in_rows() || !self.options.layout.canvas.smooth_zoom_out {
+            return MinifyMode::Off;
+        }
+        let is_opening = matches!(self.overview_progress, Some(OverviewProgress::Animation(_)));
+        match is_opening || self.are_rows_moving() {
+            true => MinifyMode::Box,
+            false => MinifyMode::Sharp,
+        }
     }
 
     /// Zoom of the open overview in rows, at this moment.
@@ -815,10 +829,14 @@ impl<W: LayoutElement> Monitor<W> {
         let first = ws.scrolling().rows_columns().into_iter().next()?;
         let place = self.rows.now().place(ws.id())?;
         let left = self.workspace_left_of_rows();
+        // The windows are on whole pixels. The beam is thinner than two, so the part of a pixel
+        // that they were moved by can be seen in it.
+        let share = self.overview_share();
+        let exact = (place.loc - cell.rect.loc).upscale(share);
         Some(Lit {
             anchor,
-            loc: cell.loc,
-            row_top: cell.rect.loc.y,
+            loc: cell.loc + exact,
+            row_top: cell.rect.loc.y + exact.y,
             // At the start of a row, and at the top of its column.
             is_first: first.windows.first() == Some(&id) && place.loc.x - left < 1.,
         })
