@@ -323,6 +323,37 @@ fn the_pointer_aims_and_clicks() {
 }
 
 #[test]
+fn a_click_in_a_hot_corner_is_not_one_on_the_backdrop() {
+    let corner = Point::from((0., 0.));
+    let away = Point::from((10., 1000.));
+
+    // The top left one is on by default. It opens the overview, and the click changes nothing.
+    let (mut f, id, _) = set_up(ROWS);
+    f.niri().layout.close_overview();
+    settle(&mut f, id);
+    move_pointer(&mut f, id, away);
+    move_pointer(&mut f, id, corner);
+    assert!(is_open(&mut f));
+    settle(&mut f, id);
+    click(&mut f, id, LEFT);
+    assert!(is_open(&mut f));
+    // One pixel beside it is the backdrop.
+    move_pointer(&mut f, id, Point::from((2., 0.)));
+    click(&mut f, id, LEFT);
+    assert!(!is_open(&mut f));
+
+    // A corner that is off is the backdrop too.
+    for corners in ["off", "top-right"] {
+        let config = format!("{ROWS}\ngestures {{ hot-corners {{ {corners}; }}; }}");
+        let (mut f, id, _) = set_up(&config);
+        move_pointer(&mut f, id, corner);
+        assert!(is_open(&mut f));
+        click(&mut f, id, LEFT);
+        assert!(!is_open(&mut f), "{corners}");
+    }
+}
+
+#[test]
 fn a_drag_moves_a_window_in_any_direction() {
     // To the side it would scroll the strip if there was anything to scroll.
     let (mut f, id, [first, _, third]) = set_up(ROWS);
