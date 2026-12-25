@@ -15,8 +15,8 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         self.beam_anchor_of(col.tiles[col.active_tile_idx].window().id(), false)
     }
 
-    /// [`Self::beam_anchor`] for this window; if `covering`, also for a fullscreen or maximized one:
-    /// in the rows of the overview there is room around it.
+    /// [`Self::beam_anchor`] for this window; if `covering`, also for a fullscreen or maximized
+    /// one: in the rows of the overview there is room around it.
     pub fn beam_anchor_of(&self, id: &W::Id, covering: bool) -> Option<BeamAnchor<W::Id>> {
         let gaps = self.options.layout.gaps;
         let mut cols = self.columns.iter().enumerate();
