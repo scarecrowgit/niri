@@ -6,6 +6,7 @@ use crate::appearance::{
 };
 use crate::canvas::{Canvas, CanvasPart, WorkspaceMode};
 use crate::decorations::{TitleBar, TitleBarPart, WorkArea, WorkAreaPart};
+use crate::focus_light::{FocusBeam, FocusBeamPart, FocusFrame, FocusFramePart};
 use crate::utils::{expect_only_children, Flag, MergeWith};
 use crate::{BorderRule, Color, FloatOrInt, InsertHintPart, ShadowRule, TabIndicatorPart};
 
@@ -34,6 +35,9 @@ pub struct Layout {
     pub title_bar: TitleBar,
     // ashd: working area outline and clip.
     pub work_area: WorkArea,
+    // ashd: light on the focused window.
+    pub focus_frame: FocusFrame,
+    pub focus_beam: FocusBeam,
     /// ashd: index references past the last workspace create workspaces up to that index, and
     /// empty workspaces below a used one are kept (only trailing empty ones are removed).
     pub create_workspaces_by_index: bool,
@@ -72,6 +76,8 @@ impl Default for Layout {
             canvas: Canvas::default(),
             title_bar: TitleBar::default(),
             work_area: WorkArea::default(),
+            focus_frame: FocusFrame::default(),
+            focus_beam: FocusBeam::default(),
             create_workspaces_by_index: false,
             fullscreen_workspaces: false,
         }
@@ -94,6 +100,9 @@ impl MergeWith<LayoutPart> for Layout {
             title_bar, // ashd
             work_area, // ashd
             struts,    // ashd: per side
+            // ashd: light on the focused window.
+            focus_frame,
+            focus_beam,
             // ashd: numbered workspaces created on demand.
             create_workspaces_by_index,
             // ashd: a workspace per fullscreen window.
@@ -171,6 +180,11 @@ pub struct LayoutPart {
     // ashd: working area outline and clip.
     #[knuffel(child)]
     pub work_area: Option<WorkAreaPart>,
+    // ashd: light on the focused window.
+    #[knuffel(child)]
+    pub focus_frame: Option<FocusFramePart>,
+    #[knuffel(child)]
+    pub focus_beam: Option<FocusBeamPart>,
     // ashd: numbered workspaces created on demand.
     #[knuffel(child)]
     pub create_workspaces_by_index: Option<Flag>,

@@ -2406,3 +2406,115 @@ next to a dimmed window.
 | `src/layout/tile.rs` | `dimming` field, which counts in `are_animations_ongoing` but not in the transitions (these hold back the pointer focus); its opacity in `render` |
 | `src/layout/mod.rs` | `overview_highlight` field; ends in `set_monitors_overview_state`; followed in `advance_animations`; `LayoutElement::Id` is `Eq + Hash` |
 | `src/layout/tests/overview.rs`, `src/tests/ashd_overview.rs`, `src/tests/ashd_gestures.rs`, `src/cli.rs` | tests (`cargo test -p niri highlight`) |
+
+## Light on the focused window
+
+Three things for the Lumen desktop, each with its own switch and all **off by default**: a thin frame of
+several colours around the focused window, its soft glow in the gaps, and a white beam that runs from
+the left edge of the screen through the gaps to the corner of that window. Without the blocks below
+nothing is drawn, animated or measured, and tiles render as before.
+
+### Config
+
+```kdl
+layout {
+    focus-ring { off; }                // the frame does not replace the ring by itself
+
+    focus-frame {                      // the block turns it on; `off` inside turns it off again
+        width 1.5                      // px of the screen at any zoom; not rounded to whole pixels
+        angle 100                      // degrees as in CSS: 0 is up, 90 to the right
+        stop "#9B87F5" at=0            // 1 to 8 colours; without `at` they are spread evenly
+        stop "#5B9DFF" at=0.26         // (these five are the default)
+        stop "#4FD1B5" at=0.5
+        stop "#F2C14E" at=0.75
+        stop "#FF6B5B" at=1
+        fade top=0.8 bottom=0.28       // opacity at the top and at the bottom edge; default 1 and 1
+        light-up { duration-ms 520; curve "cubic-bezier" 0.16 1 0.3 1; } // from left to right
+
+        glow {                         // off without this block
+            blur 18                    // standard deviation, as in CSS blur(): reaches three times that
+            spread 1
+            opacity 0.3
+            light-up { duration-ms 700; curve "cubic-bezier" 0.16 1 0.3 1; }
+        }
+    }
+
+    focus-beam {                       // the block turns it on, with or without the frame
+        color "#FFFFFF"
+        width 1.25
+        opacity 0.75
+        glow width=5 blur=3 opacity=0.16
+        from "screen"                  // left edge of the output; or "working-area"
+        lane 5.5                       // px above the windows; without it the middle of the gap
+        bend 3                         // radius of its turns
+        ramp 0.85                      // share of the way over which it gets to full brightness
+        dim 0.25                       // while a surface of the shell has the keyboard; 0 hides it
+        travel { duration-ms 420; curve "cubic-bezier" 0.22 1 0.36 1; }
+        fade { duration-ms 280; curve "cubic-bezier" 0.22 1 0.36 1; }
+    }
+}
+```
+
+Except for what the comments say, the values above are the defaults. A theme with a plain frame writes one
+`stop`, no `fade`, no `glow` and `focus-beam { off; }`. The blocks are a part of `layout`, so they merge
+per output and per named workspace, and a config reload applies them at once. `stop`s of a later block
+replace the earlier ones. `animations { off; }` makes the animations immediate.
+
+### Behaviour
+
+- **Frame.** It starts at the window (with its title strip) and grows outwards, so it covers the window
+  `border`. That border fades out as the frame lights up, or it would show through where the frame is
+  faint. A border that is drawn as a background (`draw-border-with-background`) stays. Half a pixel is
+  drawn as a pixel of half the opacity. Rounded corners of the window rule are followed.
+- **Glow.** The colours of the frame, blurred. It is under all windows of the strip, the canvas or the
+  floating layer, so it shows only in the gaps. The glow of a floating window is over tiled ones.
+- **When.** Only the active window of the active output is lit. While a surface of the shell has the
+  keyboard the frame is out, at once, as the focus ring goes to its inactive colour. In the overview it
+  stays. In a workspace switch the active window of both workspaces is lit.
+- **Beam.** Along a lane above the windows, down in the gap before the focused column, and into the top
+  left corner of the window, also of a lower one in the column. A window with nothing to the left of it is
+  reached by a straight line. It is drawn under the windows of all workspaces, over their background, so
+  it is never over a window, also when it crosses one on its way.
+- **Movement.** The path is computed from where the window is drawn in the same frame, so it does not lag
+  behind scrolling, resizing or the overview. When another window gets the focus the beam goes there in
+  `travel`, towards where that window is at each moment. In a workspace switch by a key it goes to where the
+  window is going to be; one by a swipe takes the beam along.
+- **Rest.** The elements have damage only when a number of them changes, and nothing asks for frames once
+  the animations are over.
+- **Zoom.** Widths, blur and lane are pixels of the screen in the overview and on a canvas too.
+
+| | frame and glow | beam |
+| --- | --- | --- |
+| strip, `maximize-column`, tabs | yes | yes |
+| canvas, at any zoom | yes | no: there are no gaps |
+| floating window over a strip | yes | no |
+| fullscreen, maximized to the edges | no | no |
+| empty workspace, scratchpad | no | no |
+| overview | the active window | from the left edge of the screen |
+| dragged window | yes | no |
+| several outputs | the active one | the active one |
+| `gaps` under 2 | yes | no |
+
+### Limitations
+
+- niri does not know which surface of the shell is open: `dim` is the same for a popup and the launcher.
+- The end of the beam is under the glow, not over it. The glow has at most 15 % there.
+- The corners of the glow are the ones of a square window.
+- The beam goes under a tab indicator that is in the gap, and under everything else that is drawn there.
+- The frame has no window rule of its own.
+
+### Files
+
+| File | Change |
+| --- | --- |
+| `niri-config/src/focus_light.rs` (new) | `FocusFrame`, `FocusGlow`, `FocusBeam` and their parts, defaults, tests |
+| `niri-config/src/{layout,lib}.rs` | `layout.focus_frame`, `layout.focus_beam`; module and re-exports |
+| `src/layout/focus_frame.rs` (new) | `FocusFrame` of a tile: lit or not, its animations, the pieces of the frame and the glow |
+| `src/layout/beam.rs` (new) | `Route` (the path, pure), `Beam` (travel and fade), `Monitor::update_beam` |
+| `src/layout/scrolling/beam_ext.rs` (new) | `ScrollingSpace::beam_anchor`: the window and the column before it as they are drawn |
+| `src/render_helpers/light.rs`, `shaders/focus_frame.frag`, `shaders/focus_beam.frag` (new), `shaders/mod.rs` | the render element and its two shaders |
+| `src/layout/tile.rs` | `focus_frame` field; opacity of the border; `render_glow`; `opacity` split off from `render` |
+| `src/layout/{scrolling,floating}.rs`, `src/layout/mod.rs` | the glow under the windows, also of a dragged one; where the focus is, for the beam |
+| `src/layout/monitor.rs` | `beam` field, which counts in the ongoing animations; drawn at the end of `render_workspaces` |
+| `src/layout/overview_ext.rs`, `src/layout/focus_ring.rs` | the zoom for the frame; `is_transparent` |
+| `src/layout/tests/focus_light.rs`, `src/tests/ashd_focus_light.rs` (new), `src/layout/tests.rs` | tests (`cargo test focus_light`, `cargo test beam`); light in the randomized configs |

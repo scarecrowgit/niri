@@ -36,6 +36,7 @@ pub mod debug;
 pub mod decorations; // ashd
 pub mod edge_reveal; // ashd
 pub mod error;
+pub mod focus_light; // ashd
 pub mod gestures;
 pub mod input;
 pub mod layer_rule;
@@ -57,6 +58,10 @@ pub use crate::decorations::{
     WorkAreaPart,
 }; // ashd
 pub use crate::error::{ConfigIncludeError, ConfigParseResult};
+pub use crate::focus_light::{
+    BeamFrom, BeamGlow, FocusBeam, FocusBeamPart, FocusFrame, FocusFramePart, FocusGlow,
+    GradientStop,
+}; // ashd
 pub use crate::gestures::Gestures;
 pub use crate::input::{Input, ModKey, ScrollMethod, TrackLayout, WarpMouseToFocusMode, Xkb};
 pub use crate::layer_rule::LayerRule;

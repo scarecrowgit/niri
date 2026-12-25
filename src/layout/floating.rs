@@ -1189,6 +1189,17 @@ impl<W: LayoutElement> FloatingSpace<W> {
                 push(elem.into())
             });
         }
+
+        // ashd: the glow of the focused window, under all windows of this space.
+        if focus_ring {
+            let mut tiles = self.tiles_with_render_positions();
+            let active = tiles.find(|(tile, _)| Some(tile.window().id()) == active.as_ref());
+            if let Some((tile, pos)) = active
+                .filter(|(tile, _)| layer.is_normal() != tile.is_moving_between_workspaces())
+            {
+                tile.render_glow(ctx.renderer, pos, &mut |elem| push(elem.into()));
+            }
+        }
     }
 
     pub fn interactive_resize_begin(&mut self, window: W::Id, edges: ResizeEdge) -> bool {

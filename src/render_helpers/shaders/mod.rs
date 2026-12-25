@@ -25,6 +25,9 @@ pub struct Shaders {
     pub canvas_grid: Option<ShaderProgram>,
     /// ashd: supersampled minification of textures on zoomed-out canvases.
     pub minify: super::minify::MinifyPrograms,
+    /// ashd: the frame around the focused window with its glow, and the beam to it.
+    pub focus_frame: Option<ShaderProgram>,
+    pub focus_beam: Option<ShaderProgram>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -35,6 +38,8 @@ pub enum ProgramType {
     Close,
     Open,
     CanvasGrid, // ashd
+    FocusFrame, // ashd
+    FocusBeam,  // ashd
 }
 
 impl Shaders {
@@ -169,6 +174,66 @@ impl Shaders {
         })
         .ok();
 
+        // ashd: the frame around the focused window and its glow.
+        let focus_frame = ShaderProgram::compile(
+            renderer,
+            include_str!("focus_frame.frag"),
+            &[
+                UniformName::new("elem_offset", UniformType::_2f),
+                UniformName::new("elem_size", UniformType::_2f),
+                UniformName::new("box_size", UniformType::_2f),
+                UniformName::new("box_radius", UniformType::_4f),
+                UniformName::new("px", UniformType::_1f),
+                UniformName::new("width", UniformType::_1f),
+                UniformName::new("sigma", UniformType::_1f),
+                UniformName::new("hole", UniformType::_4f),
+                UniformName::new("hole_radius", UniformType::_4f),
+                UniformName::new("fade", UniformType::_2f),
+                UniformName::new("reveal", UniformType::_1f),
+                UniformName::new("grad_vec", UniformType::_2f),
+                UniformName::new("at0", UniformType::_4f),
+                UniformName::new("at1", UniformType::_4f),
+                UniformName::new("color0", UniformType::_4f),
+                UniformName::new("color1", UniformType::_4f),
+                UniformName::new("color2", UniformType::_4f),
+                UniformName::new("color3", UniformType::_4f),
+                UniformName::new("color4", UniformType::_4f),
+                UniformName::new("color5", UniformType::_4f),
+                UniformName::new("color6", UniformType::_4f),
+                UniformName::new("color7", UniformType::_4f),
+            ],
+            &[],
+        )
+        .map_err(|err| {
+            warn!("error compiling focus frame shader: {err:?}");
+        })
+        .ok();
+
+        // ashd: the beam to the focused window.
+        let focus_beam = ShaderProgram::compile(
+            renderer,
+            include_str!("focus_beam.frag"),
+            &[
+                UniformName::new("elem_offset", UniformType::_2f),
+                UniformName::new("elem_size", UniformType::_2f),
+                UniformName::new("px", UniformType::_1f),
+                UniformName::new("start", UniformType::_2f),
+                UniformName::new("end", UniformType::_2f),
+                UniformName::new("run_x", UniformType::_1f),
+                UniformName::new("bend", UniformType::_1f),
+                UniformName::new("color", UniformType::_4f),
+                UniformName::new("width", UniformType::_1f),
+                UniformName::new("opacity", UniformType::_1f),
+                UniformName::new("glow", UniformType::_3f),
+                UniformName::new("ramp", UniformType::_1f),
+            ],
+            &[],
+        )
+        .map_err(|err| {
+            warn!("error compiling focus beam shader: {err:?}");
+        })
+        .ok();
+
         let blur = BlurProgram::compile(renderer)
             .map_err(|err| {
                 warn!("error compiling blur shaders: {err:?}");
@@ -188,6 +253,8 @@ impl Shaders {
             custom_open: RefCell::new(None),
             canvas_grid,
             minify: super::minify::MinifyPrograms::compile(renderer), // ashd
+            focus_frame,                                              // ashd
+            focus_beam,                                               // ashd
         }
     }
 
@@ -237,6 +304,8 @@ impl Shaders {
             ProgramType::Close => self.custom_close.borrow().clone(),
             ProgramType::Open => self.custom_open.borrow().clone(),
             ProgramType::CanvasGrid => self.canvas_grid.clone(), // ashd
+            ProgramType::FocusFrame => self.focus_frame.clone(), // ashd
+            ProgramType::FocusBeam => self.focus_beam.clone(),   // ashd
         }
     }
 }

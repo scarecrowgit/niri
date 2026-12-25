@@ -558,6 +558,13 @@ impl Window {
         self.surface.attach(Some(&buffer), 0, 0);
     }
 
+    /// ashd: a buffer that hides what is under the window.
+    pub fn attach_gray_buffer(&self, gray: u8) {
+        let gray = u32::from(gray) * 0x01010101;
+        let buffer = (self.spbm).create_u32_rgba_buffer(gray, gray, gray, u32::MAX, &self.qh, ());
+        self.surface.attach(Some(&buffer), 0, 0);
+    }
+
     pub fn attach_null(&self) {
         self.surface.attach(None, 0, 0);
     }

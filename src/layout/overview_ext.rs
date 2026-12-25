@@ -296,6 +296,7 @@ impl<W: LayoutElement> Tile<W> {
             _ => 1. / (zoom * self.scale()),
         };
         self.focus_ring_mut().set_extra_width(extra, gaps, pixel);
+        self.focus_frame_mut().set_zoom(zoom);
     }
 
     /// The opacity that the highlight gives to the tile.
@@ -495,7 +496,7 @@ impl<W: LayoutElement> Monitor<W> {
 
     /// How much of the way to the open overview is shown, from 0 to 1. What only the overview does
     /// to the workspaces is scaled by this, so that nothing is left of it on the normal screen.
-    fn overview_share(&self) -> f64 {
+    pub(super) fn overview_share(&self) -> f64 {
         let progress = self.overview_progress.as_ref();
         progress.map_or(0., |p| p.clamped_value().clamp(0., 1.))
     }

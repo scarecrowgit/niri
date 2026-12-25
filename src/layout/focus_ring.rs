@@ -355,6 +355,11 @@ impl FocusRing {
         self.config.off
     }
 
+    /// ashd: the last update has left nothing to see of it.
+    pub fn is_transparent(&self) -> bool {
+        self.borders[0].alpha() <= 0.
+    }
+
     /// ashd: the ring shows a spinning gradient: its tile needs a frame every refresh.
     pub fn is_spinning(&self) -> bool {
         self.spinning && !self.config.off
