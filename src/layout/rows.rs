@@ -56,6 +56,8 @@ pub struct Rows<Id> {
     pub(super) aim: Option<Id>,
     /// The empty workspace under the pointer.
     hovered: Option<WorkspaceId>,
+    /// The empty workspace that the user is on, and whether it is lit because no window is aimed.
+    stand: Option<(WorkspaceId, bool)>,
     picture: RowsPicture,
 }
 
@@ -79,7 +81,10 @@ impl StripMemory {
 #[derive(Debug, Clone, Default, PartialEq)]
 struct Settled {
     zoom: f64,
+    /// Of the workspaces that have a cell, see [`Monitor::rows_shown`].
     places: Vec<(WorkspaceId, Rectangle<f64, Logical>)>,
+    /// All workspaces that were there, but for the hidden ones.
+    all: Vec<WorkspaceId>,
 }
 
 impl<Id> Default for Rows<Id> {
@@ -92,6 +97,7 @@ impl<Id> Default for Rows<Id> {
             strips: Vec::new(),
             aim: None,
             hovered: None,
+            stand: None,
             picture: RowsPicture::default(),
         }
     }
@@ -154,6 +160,7 @@ impl<Id> Rows<Id> {
         Settled {
             zoom: self.zoom(),
             places: places.collect(),
+            all: self.settled.all.clone(),
         }
     }
 
@@ -371,12 +378,31 @@ impl<W: LayoutElement> Monitor<W> {
         (self.has_rows() && has_places).then(|| self.rows.zoom())
     }
 
+    /// The workspaces that get a cell. One stands for all empty ones that follow each other: the
+    /// one that the user is on, or the first. The design has a single empty box.
+    fn rows_shown(&self) -> Vec<&Workspace<W>> {
+        let active = self.active_workspace_ref().id();
+        let mut shown: Vec<&Workspace<W>> = Vec::new();
+        for ws in self.workspaces.iter().filter(|ws| !ws.is_hidden()) {
+            match shown.last_mut() {
+                Some(last) if !last.has_windows() && !ws.has_windows() => {
+                    if ws.id() == active {
+                        *last = ws;
+                    }
+                }
+                _ => shown.push(ws),
+            }
+        }
+        shown
+    }
+
+    /// Whether a workspace has no cell: another empty one stands for it.
+    fn is_left_out_of_rows(&self, ws: &Workspace<W>) -> bool {
+        ws.is_hidden() || (!ws.has_windows() && self.rows.settled.place(ws.id()).is_none())
+    }
+
     fn rows_strips(&self) -> Vec<(WorkspaceId, Strip, Size<f64, Logical>)> {
-        let shown: Vec<_> = self
-            .workspaces
-            .iter()
-            .filter(|ws| !ws.is_hidden())
-            .collect();
+        let shown = self.rows_shown();
         let last = shown.len().saturating_sub(1);
         let strips = shown.into_iter().enumerate().map(|(idx, ws)| {
             let size = ws.rows_extent().size;
@@ -414,7 +440,7 @@ impl<W: LayoutElement> Monitor<W> {
         let strips = self.rows_strips();
         let height = strips.iter().map(|(_, _, size)| size.h);
         let height = height.fold(1., f64::max);
-        let shown = || self.workspaces.iter().filter(|ws| !ws.is_hidden());
+        let shown = || self.rows_shown().into_iter();
         let lines = shown().flat_map(|ws| ws.rows_caption_lines().0);
         let lines = lines.max().unwrap_or(0).clamp(1, MAX_CAPTIONS);
         let kinds: Vec<Strip> = strips.iter().map(|(_, strip, _)| *strip).collect();
@@ -456,6 +482,7 @@ impl<W: LayoutElement> Monitor<W> {
         let settled = Settled {
             zoom,
             places: places.collect(),
+            all: self.rows_all().collect(),
         };
 
         self.rows.icons = icons;
@@ -474,7 +501,14 @@ impl<W: LayoutElement> Monitor<W> {
             self.rows.from = Some((self.rows.now(), anim));
             self.rows.settled = settled;
             self.overview_needs_redraw = true;
+        } else {
+            self.rows.settled.all = settled.all;
         }
+    }
+
+    fn rows_all(&self) -> impl Iterator<Item = WorkspaceId> + '_ {
+        let all = self.workspaces.iter().filter(|ws| !ws.is_hidden());
+        all.map(|ws| ws.id())
     }
 
     /// Sees whether the start of a strip has jumped, and lets it go there smoothly. To be called
@@ -518,11 +552,17 @@ impl<W: LayoutElement> Monitor<W> {
         ws.rows_extent().origin - Point::from((shift, 0.))
     }
 
-    /// Whether a workspace has come or gone since the last [`Self::refresh_rows`].
+    /// Whether a workspace has come or gone since the last [`Self::refresh_rows`], or needs a cell
+    /// now. One that has just lost its windows keeps its own until then.
     pub(super) fn are_rows_stale(&self) -> bool {
-        let shown = self.workspaces.iter().filter(|ws| !ws.is_hidden());
-        let placed = self.rows.settled.places.iter();
-        self.has_rows() && !shown.map(|ws| ws.id()).eq(placed.map(|(id, _)| *id))
+        let settled = &self.rows.settled;
+        let needs_cell = |(idx, ws): (usize, &Workspace<W>)| {
+            let is_needed = ws.has_windows() || idx == self.active_workspace_idx;
+            is_needed && !ws.is_hidden() && settled.place(ws.id()).is_none()
+        };
+        self.has_rows()
+            && (!self.rows_all().eq(settled.all.iter().copied())
+                || self.workspaces.iter().enumerate().any(needs_cell))
     }
 
     /// Ends what the rows do not show, or show better in another way: the switch to another
@@ -605,7 +645,7 @@ impl<W: LayoutElement> Monitor<W> {
         let locs = self.rows_render_locs();
         let mut cells = Vec::new();
         for (ws_idx, (ws, loc)) in std::iter::zip(&self.workspaces, locs).enumerate() {
-            if ws.is_hidden() {
+            if self.is_left_out_of_rows(ws) {
                 continue;
             }
             let extent = ws.rows_extent();
@@ -949,11 +989,19 @@ impl<W: LayoutElement> Layout<W> {
         }
 
         let aim = self.overview_aim_id();
+        // Where the user is if that is not at a window. It has the light if no window has it.
+        let is_lit = aim.is_none() && self.interactive_move.is_none();
+        let stand = self.active_monitor_ref().and_then(|mon| {
+            let ws = mon.active_workspace_ref();
+            (!ws.has_windows()).then_some((ws.id(), is_lit))
+        });
         for mon in self.monitors_mut() {
             let here = aim.clone().filter(|id| mon.has_window(id));
+            let stand = stand.filter(|(id, _)| mon.has_ws(*id));
             let hovered = mon.rows.hovered.take_if(|_| !is_open);
-            if mon.rows.aim != here || hovered.is_some() {
+            if mon.rows.aim != here || mon.rows.stand != stand || hovered.is_some() {
                 mon.rows.aim = here;
+                mon.rows.stand = stand;
                 mon.overview_needs_redraw = true;
             }
         }

@@ -953,3 +953,150 @@ fn windows_in_rows_are_filtered() {
         assert_eq!(filter(&layout), MinifyMode::Off);
     }
 }
+
+/// `count` workspaces with a window each and, after them, empty ones up to number `last`, which the
+/// user goes to. The overview is open.
+fn set_up_with_empty(count: usize, last: usize) -> Layout<TestWindow> {
+    let mut options = rows_options();
+    options.layout.create_workspaces_by_index = true;
+    let mut layout = check_ops_with_options(options, [Op::AddOutput(1)]);
+    for id in 1..=count {
+        layout.switch_workspace(layout.resolve_workspace_index(None, id as u8));
+        check_ops_on_layout(&mut layout, [column(id, 500)]);
+    }
+    settle(&mut layout);
+    layout.switch_workspace(layout.resolve_workspace_index(None, last as u8));
+    settle(&mut layout);
+    check_ops_on_layout(&mut layout, [Op::ToggleOverview]);
+    settle(&mut layout);
+    layout
+}
+
+/// The numbers of the workspaces with a cell, in order.
+fn shown_numbers(layout: &Layout<TestWindow>) -> Vec<usize> {
+    let cells = monitor(layout, 1).rows_cells();
+    let mut numbers: Vec<_> = cells.iter().map(|cell| cell.ws_idx + 1).collect();
+    numbers.sort();
+    numbers
+}
+
+/// Whether each box is lit, and the white numbers.
+fn marks(layout: &Layout<TestWindow>) -> (Vec<bool>, Vec<String>) {
+    let bright = layout.options.overview.rows.active_color;
+    let captions = monitor(layout, 1).rows.captions();
+    let boxes = captions.iter().filter(|c| c.text.starts_with("Drop"));
+    let numbers = captions.iter().filter(|c| c.text.parse::<u8>().is_ok());
+    let numbers = numbers.filter(|c| c.color == bright);
+    (
+        boxes.map(|c| c.color == bright).collect(),
+        numbers.map(|c| c.text.clone()).collect(),
+    )
+}
+
+/// The layout is the one of the design: the strips and one empty box.
+#[track_caller]
+fn check_one_box(layout: &Layout<TestWindow>, count: usize) -> Rectangle<f64, Logical> {
+    let mut strips = vec![Strip::Windows(500.); count];
+    strips.push(Strip::Spare((1216. - GAPS) / 2. - GAPS));
+    let (zoom, places) = places(&strips, 1);
+    assert_zoom(layout, 1, zoom);
+    for id in 1..=count {
+        assert_close(drawn(layout, id).loc, places[id - 1].loc, 1.);
+    }
+    let cells = monitor(layout, 1).rows_cells();
+    let last = cells.iter().max_by_key(|cell| cell.ws_idx).unwrap().rect;
+    assert_close(last.loc, places[count].loc, 1.);
+    assert_abs_diff_eq!(last.size.w, places[count].size.w, epsilon = 1.);
+    last
+}
+
+#[test]
+fn one_empty_workspace_at_the_end_is_one_box() {
+    // The user is at a window.
+    let layout = set_up_with_empty(5, 5);
+    assert_eq!(shown_numbers(&layout), [1, 2, 3, 4, 5, 6]);
+    check_one_box(&layout, 5);
+    assert_eq!(aim(&layout), Some(5));
+    assert_eq!(marks(&layout), (vec![false], vec![]));
+
+    // And on the empty one.
+    let layout = set_up_with_empty(5, 6);
+    assert_eq!(shown_numbers(&layout), [1, 2, 3, 4, 5, 6]);
+    check_one_box(&layout, 5);
+    assert_eq!(marks(&layout), (vec![true], vec!["6".to_owned()]));
+}
+
+#[test]
+fn four_empty_workspaces_at_the_end_are_one_box() {
+    let mut layout = set_up_with_empty(5, 9);
+    assert_eq!(monitor(&layout, 1).workspaces.len(), 9);
+    // It is the last one, where the user is.
+    assert_eq!(shown_numbers(&layout), [1, 2, 3, 4, 5, 9]);
+    let place = check_one_box(&layout, 5);
+    assert_eq!(marks(&layout), (vec![true], vec!["9".to_owned()]));
+    assert_eq!((aim(&layout), lit(&layout)), (None, vec![]));
+    assert!(monitor(&layout, 1).beam.route().is_none());
+
+    // Only one light: it goes to the window that a key aims at, and the number stays white.
+    layout.move_overview_aim(Right);
+    settle(&mut layout);
+    assert_eq!(lit(&layout), [1]);
+    assert_eq!(marks(&layout), (vec![false], vec!["9".to_owned()]));
+    layout.set_overview_aim(None);
+    settle(&mut layout);
+    assert_eq!(marks(&layout).0, [true]);
+
+    // Enter stays there.
+    layout.confirm_overview();
+    settle(&mut layout);
+    assert_eq!(monitor(&layout, 1).active_workspace_idx, 8);
+
+    // A window that is dropped on the box goes to the workspace with its number.
+    check_ops_on_layout(&mut layout, [Op::ToggleOverview]);
+    settle(&mut layout);
+    let zoom = monitor(&layout, 1).overview_zoom();
+    drag(&mut layout, 5, center(place));
+    settle(&mut layout);
+    // The rows stay under it, also the place that it came from.
+    assert_zoom(&layout, 1, zoom);
+    assert_eq!(shown_numbers(&layout), [1, 2, 3, 4, 5, 9]);
+    assert_eq!(marks(&layout).0.iter().filter(|lit| **lit).count(), 1);
+    check_ops_on_layout(&mut layout, [Op::InteractiveMoveEnd { window: 5 }]);
+    settle(&mut layout);
+    let mon = monitor(&layout, 1);
+    assert!(mon.workspaces[8].has_window(&5));
+    // The empty ones before it have one box too now.
+    assert_eq!(shown_numbers(&layout), [1, 2, 3, 4, 5, 9, 10]);
+}
+
+#[test]
+fn the_box_is_the_empty_workspace_that_the_user_is_on() {
+    let mut layout = set_up_with_empty(5, 9);
+    let before = check_one_box(&layout, 5);
+    // From the last one to one in the middle, which leaves one after it.
+    layout.switch_workspace(6);
+    frame(&mut layout, 0);
+    assert_eq!(shown_numbers(&layout), [1, 2, 3, 4, 5, 7]);
+    settle(&mut layout);
+    assert_eq!(shown_numbers(&layout), [1, 2, 3, 4, 5, 7]);
+    assert!(monitor(&layout, 1).workspaces.len() > 7);
+    assert_eq!(check_one_box(&layout, 5), before);
+    assert_eq!(marks(&layout), (vec![true], vec!["7".to_owned()]));
+
+    // Away from them it is the first one.
+    layout.switch_workspace(0);
+    settle(&mut layout);
+    assert_eq!(shown_numbers(&layout), [1, 2, 3, 4, 5, 6]);
+    assert_eq!(marks(&layout), (vec![false], vec![]));
+
+    // Between windows there is one narrow box.
+    let mut layout = set_up_with_empty(2, 6);
+    check_ops_on_layout(&mut layout, [column(3, 500)]);
+    settle(&mut layout);
+    assert_eq!(shown_numbers(&layout), [1, 2, 3, 6, 7]);
+    layout.switch_workspace(4);
+    settle(&mut layout);
+    assert_eq!(shown_numbers(&layout), [1, 2, 5, 6, 7]);
+    // The one of the active workspace comes first.
+    assert_eq!(marks(&layout), (vec![true, false], vec!["5".to_owned()]));
+}

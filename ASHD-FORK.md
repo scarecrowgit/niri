@@ -2543,6 +2543,9 @@ workspace out. All sizes but those of the windows are pixels of the screen.
   of the columns. The gaps around the strip do not count. An empty last workspace takes half a column (the
   width of a column of 1/2), and less at the end of a row, down to 72 px: it has to be seen, not to be
   read. Other empty workspaces (`create-workspaces-by-index`, named ones) take 72 px.
+- **Empty workspaces in a run.** The design has one empty box, at the end. Empty workspaces that follow each
+  other have one box together: it is the one that the user is on, or else the first of them, and has its
+  number. A window dropped there goes to that one. The other ones are not shown; `focus-workspace` reaches them.
 - **Rows.** Strips are put next to each other with `gap` (48) between them. One that does not fit any more
   starts the next row; a strip is never split. Under each row there is room for the captions: 10 px and a
   line of 20 px for every window of the fullest column of the output. Between rows there is `row-gap` (24).
@@ -2576,7 +2579,8 @@ cells, not by them.
 - **Outline**: a line of 1 px around every window. The own border of the windows is scaled down to nothing.
   Not around the aimed window, which has the frame.
 - **Empty workspaces**: a box with a thin line and "Drop a window here". White, with a brighter line, under
-  the pointer and under a dragged window.
+  the pointer and under a dragged window, and when the user is on it and no window is aimed: then there is no
+  frame and no beam, and Enter stays there. The number of the one that the user is on is always white.
 - **Backdrop**: the plain `backdrop-color`. The background, the wallpaper and the bottom layer of the
   workspaces stay where they are and fade into it. There are no workspace shadows and labels.
 

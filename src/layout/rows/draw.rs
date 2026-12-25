@@ -384,7 +384,13 @@ impl<W: LayoutElement> Monitor<W> {
     fn number_of(&self, cell: &Cell, share: f64) -> Option<Text> {
         let config = &self.options.overview.rows;
         let number = visual_ws_idx(&self.workspaces, cell.ws_idx)? + 1;
-        let mut caption = self.plain_caption(number.to_string(), config.number_color);
+        // The user is on this one, wherever the light is.
+        let id = self.workspaces[cell.ws_idx].id();
+        let color = match self.rows.stand {
+            Some((stand, _)) if stand == id => config.active_color,
+            _ => config.number_color,
+        };
+        let mut caption = self.plain_caption(number.to_string(), color);
         caption.font.clone_from(&config.number_font);
         caption.size = NUMBER_SIZE;
         let loc = Point::from((
@@ -411,7 +417,11 @@ impl<W: LayoutElement> Monitor<W> {
         let id = self.workspaces[cell.ws_idx].id();
         let hint = self.insert_hint.as_ref().map(|hint| hint.workspace);
         let takes_window = hint == Some(InsertWorkspace::Existing(id));
-        let is_lit = takes_window || (hint.is_none() && self.rows.hovered == Some(id));
+        let lit = self.rows.hovered.or_else(|| {
+            let stand = self.rows.stand.filter(|(_, is_lit)| *is_lit);
+            stand.map(|(id, _)| id)
+        });
+        let is_lit = takes_window || (hint.is_none() && lit == Some(id));
         let (line_color, text_color) = match is_lit {
             true => (config.number_color, config.active_color),
             false => (config.empty_color, config.number_color),
