@@ -529,13 +529,14 @@ fn the_light_is_on_the_aimed_window() {
     let route = |layout: &Layout<TestWindow>| monitor(layout, 1).beam.route().unwrap();
     let (_, places) = places(&strips(), 2);
 
-    // In the middle of a row the beam runs above it and comes down before the window.
+    // In the middle of a row the beam runs above it and comes down before the window. Its place is
+    // the exact one, also between two pixels.
     assert_eq!(lit(&layout), [2]);
     let window = drawn(&layout, 2);
     let way = route(&layout);
     assert_eq!(way.start_x, 0.);
     assert_close(way.end, window.loc - Point::from((0., 0.5)), 1.);
-    assert_abs_diff_eq!(way.lane, places[0].loc.y - 9., epsilon = 1.);
+    assert_abs_diff_eq!(way.lane, places[0].loc.y - 9., epsilon = 1e-6);
     assert_abs_diff_eq!(way.run_x, way.end.x - 4., epsilon = 1e-9);
 
     // To the first window of a row it is straight.
@@ -544,7 +545,7 @@ fn the_light_is_on_the_aimed_window() {
     assert_eq!(lit(&layout), [5]);
     let way = route(&layout);
     assert_eq!(way.lane, way.end.y);
-    assert_abs_diff_eq!(way.lane, places[2].loc.y - 0.5, epsilon = 1.);
+    assert_abs_diff_eq!(way.lane, places[2].loc.y - 0.5, epsilon = 1e-6);
 
     // The first one of another strip in the row is not.
     layout.set_overview_aim(Some(4));
@@ -555,7 +556,7 @@ fn the_light_is_on_the_aimed_window() {
     layout.set_overview_aim(Some(3));
     settle(&mut layout);
     let way = route(&layout);
-    assert_abs_diff_eq!(way.lane, places[0].loc.y - 9., epsilon = 1.);
+    assert_abs_diff_eq!(way.lane, places[0].loc.y - 9., epsilon = 1e-6);
     assert!(way.end.y > places[0].loc.y + 50.);
 
     // On the way out it is the focused window again, and on the desktop too.
@@ -923,4 +924,32 @@ fn rows_can_be_switched_on_and_off_while_they_are_shown() {
     layout.update_options(rows_options());
     settle(&mut layout);
     assert_close(drawn(&layout, 5).loc, rows.loc, 1.);
+}
+
+#[test]
+fn windows_in_rows_are_filtered() {
+    use crate::render_helpers::minify::MinifyMode;
+
+    let mut layout = set_up_open();
+    let filter = |layout: &Layout<TestWindow>| monitor(layout, 1).rows_filter();
+    assert_eq!(filter(&layout), MinifyMode::Sharp);
+    // The cheaper one on the way, and nothing on the desktop.
+    check_ops_on_layout(&mut layout, [Op::ToggleOverview]);
+    advance(&mut layout, 100);
+    assert_eq!(filter(&layout), MinifyMode::Box);
+    settle(&mut layout);
+    assert_eq!(filter(&layout), MinifyMode::Off);
+
+    // Not in the vertical overview either, and not if the config says so.
+    let mut vertical = options();
+    vertical.overview.rows.off = true;
+    let mut rough = options();
+    rough.overview.rows.off = false;
+    rough.layout.canvas.smooth_zoom_out = false;
+    for options in [vertical, rough] {
+        let ops = [Op::ToggleOverview, Op::CompleteAnimations];
+        let mut layout = check_ops_with_options(options, output_with_windows(1, [1]));
+        check_ops_on_layout(&mut layout, ops);
+        assert_eq!(filter(&layout), MinifyMode::Off);
+    }
 }

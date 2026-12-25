@@ -169,6 +169,7 @@ use crate::protocols::output_management::OutputManagementManagerState;
 use crate::protocols::screencopy::{Screencopy, ScreencopyManagerState};
 use crate::render_helpers::blur::BlurOptions;
 use crate::render_helpers::debug::push_opaque_regions;
+use crate::render_helpers::minify::{MinifyMode, MinifyRenderElement}; // ashd
 use crate::render_helpers::primary_gpu_texture::PrimaryGpuTextureRenderElement;
 use crate::render_helpers::renderer::NiriRenderer;
 use crate::render_helpers::solid_color::{SolidColorBuffer, SolidColorRenderElement};
@@ -5219,7 +5220,12 @@ impl Niri {
                 push_popups_from_layer!(Layer::Background, ns, xray_pos, process!(geo));
             }
 
-            mon.render_workspaces(ctx.r(), focus_ring, &mut |elem| push(elem.into()));
+            // ashd: in rows the windows are small, so what is in them needs a filter.
+            let filter = mon.rows_filter();
+            mon.render_workspaces(ctx.r(), focus_ring, &mut |elem| match filter {
+                MinifyMode::Off => push(elem.into()),
+                mode => push(MinifyRenderElement::with_mode(elem, mode).into()),
+            });
 
             // ashd: the backdrop comes over it.
             if is_in_rows {
@@ -7974,6 +7980,8 @@ niri_render_elements! {
         RescaledTile = crate::render_helpers::minify::MinifyRenderElement<
             RescaleRenderElement<TileRenderElement<R>>,
         >,
+        // ashd: and for all windows of the overview in rows.
+        SmoothMonitor = crate::render_helpers::minify::MinifyRenderElement<MonitorRenderElement<R>>,
         LayerSurface = LayerSurfaceRenderElement<R>,
         RelocatedLayerSurface = CropRenderElement<RelocateRenderElement<RescaleRenderElement<
             LayerSurfaceRenderElement<R>

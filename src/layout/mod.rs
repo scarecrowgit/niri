@@ -5196,7 +5196,10 @@ impl<W: LayoutElement> Layout<W> {
         let pos_in_backdrop = move_.tile_render_location(zoom);
         let xray_pos = XrayPos::new(pos_in_backdrop, zoom);
         // ashd: same minifying filter as the canvas windows it is dragged over.
-        let minify = canvas_zoom < 1. && self.options.layout.canvas.smooth_zoom_out;
+        // Or as the ones in rows.
+        let mon = self.monitor_for_output(output);
+        let is_small = canvas_zoom < 1. || mon.is_some_and(Monitor::is_in_rows);
+        let minify = is_small && self.options.layout.canvas.smooth_zoom_out;
 
         // ashd: split off
         let push = &mut |elem| {
