@@ -43,6 +43,7 @@ pub mod layer_rule;
 pub mod layout;
 pub mod misc;
 pub mod output;
+pub mod overview_rows; // ashd
 pub mod recent_windows;
 pub mod switcher_band; // ashd
 pub mod utils;
@@ -69,6 +70,7 @@ pub use crate::layer_rule::LayerRule;
 pub use crate::layout::*;
 pub use crate::misc::*;
 pub use crate::output::{Output, OutputName, Outputs, Position, Vrr};
+pub use crate::overview_rows::{AppIcon, OverviewRows, OverviewRowsPart, RowsMargins}; // ashd
 use crate::recent_windows::RecentWindowsPart;
 pub use crate::recent_windows::{MruDirection, MruFilter, MruPreviews, MruScope, RecentWindows};
 pub use crate::utils::FloatOrInt;
@@ -2580,6 +2582,52 @@ mod tests {
                         a: 1.0,
                     },
                 },
+                rows: OverviewRows {
+                    off: true,
+                    max_zoom: 0.46,
+                    margins: RowsMargins {
+                        left: 32.0,
+                        right: 32.0,
+                        top: 112.0,
+                        bottom: 66.0,
+                    },
+                    gap: 48.0,
+                    row_gap: 24.0,
+                    font: "sans",
+                    number_font: "monospace",
+                    color: Color {
+                        r: 0.6313726,
+                        g: 0.6313726,
+                        b: 0.6313726,
+                        a: 1.0,
+                    },
+                    active_color: Color {
+                        r: 1.0,
+                        g: 1.0,
+                        b: 1.0,
+                        a: 1.0,
+                    },
+                    number_color: Color {
+                        r: 0.5019608,
+                        g: 0.5019608,
+                        b: 0.5019608,
+                        a: 1.0,
+                    },
+                    outline_color: Color {
+                        r: 0.18039216,
+                        g: 0.18039216,
+                        b: 0.18039216,
+                        a: 1.0,
+                    },
+                    empty_color: Color {
+                        r: 0.13333334,
+                        g: 0.13333334,
+                        b: 0.13333334,
+                        a: 1.0,
+                    },
+                    empty_text: "Drop a window here",
+                    icons: [],
+                },
             },
             environment: Environment(
                 [
@@ -3634,6 +3682,7 @@ mod tests {
                 font: Some(String::from("B")),
                 ..Default::default()
             }),
+            rows: None,
         });
         let label = overview.workspace_label;
         assert!(!label.off);

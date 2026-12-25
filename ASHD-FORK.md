@@ -2618,3 +2618,198 @@ ends, not filled. All commands of path data work; other SVG elements have to be 
 | `src/ui/mru.rs` | the band where the looks differ; `strut`, `gap`, `stride` split off; `has_light`; `Delete` |
 | `src/layout/mod.rs`, `src/layout/focus_frame.rs`, `src/niri.rs` | `set_light_covered`: the light of the window under the band |
 | `src/ui/mru/tests.rs`, `src/tests/ashd_switcher_band.rs` (new) | tests (`cargo test band`, `cargo test light`) |
+
+## Overview in rows
+
+`overview { rows {} }` replaces the vertical row of workspaces of the overview by the layout of the Lumen
+design: the strips of all workspaces of an output stand on one screen, in the order of the workspaces, at
+one scale, and wrap into the next row like words. Every window has a caption, every workspace a number.
+**Off by default**; without the block nothing in "Overview" above changes.
+
+### Layout
+
+The core is one pure function, `rows::place()`: widths of the strips in, one zoom and one place per
+workspace out. All sizes but those of the windows are pixels of the screen.
+
+- **Room.** The working area of the output (without panels and struts) less `margins`, which the shell
+  needs for its search line at the top and its key hints at the bottom. In the design: x 96 to 1888, y 112
+  to 962 of 1920x1080.
+- **What a workspace takes.** Its strip: from the first to the last column, and from the top to the bottom
+  of the columns. The gaps around the strip do not count. An empty last workspace takes half a column (the
+  width of a column of 1/2), and less at the end of a row, down to 72 px: it has to be seen, not to be
+  read. Other empty workspaces (`create-workspaces-by-index`, named ones) take 72 px.
+- **Rows.** Strips are put next to each other with `gap` (48) between them. One that does not fit any more
+  starts the next row; a strip is never split. Under each row there is room for the captions: 10 px and a
+  line of 20 px for every window of the fullest column of the output. Between rows there is `row-gap` (24).
+- **Zoom.** One for the whole output: the largest one, from `max-zoom` (0.46) down in steps of 0.002, at
+  which all rows fit into the height and the widest strip into the width. All of it is in the middle of the
+  room vertically, and starts at its left edge.
+- **Too many.** The zoom goes no lower than 0.08. What does not fit then, scrolls: the row of the aimed
+  window is always in sight. At 0.08 that takes several dozens of workspaces.
+- **When it changes.** Widths, windows, workspaces, the config and the output size make a new layout. Then
+  everything goes from where it is drawn to its new place, zoom included, in `overview-open-close`. Under a
+  dragged window the layout does not change, or the places to drop it would move away; it catches up after
+  the drop. Scrolling a strip is no change: a strip stands still whichever column is active.
+
+### How it is drawn
+
+A workspace is still drawn as a whole, at a position and with a zoom (`Monitor::workspaces_render_geo`,
+`overview_zoom`): only the position is another one, so that the first column is where the strip starts. All
+that is built on it (live windows, dragging, animations, dimming, casts) goes on working. What is different
+is that the rectangles of the workspaces overlap, so nothing is culled by them, and hit tests go by the
+cells, not by them.
+
+- **Captions**: 13 px, one line of 20 px per window, under its column, the first window on top: icon,
+  title, an ellipsis at the width of the window less 8 px. The aimed one is white. More than 5 windows in a
+  column: the last line says how many more there are. Without icons on the whole output if any window is
+  narrower than 124 px. Floating windows of a strip are listed under the column that they are over.
+- **Icons** are paths of 24x24 as in an SVG, from the config, by app id. The compositor has no icons of its
+  own; without a match there is a plain window.
+- **Numbers**: 12 px monospace, left of the first caption, the number that `focus-workspace N` takes.
+- **Outline**: a line of 1 px around every window. The own border of the windows is scaled down to nothing.
+  Not around the aimed window, which has the frame.
+- **Empty workspaces**: a box with a thin line and "Drop a window here". White, with a brighter line, under
+  the pointer and under a dragged window.
+- **Backdrop**: the plain `backdrop-color`. The background, the wallpaper and the bottom layer of the
+  workspaces stay where they are and fade into it. There are no workspace shadows and labels.
+
+### The aim
+
+In the design the frame and the beam are at the window where Enter goes, which is not always the window
+with the focus. That is the *aim*:
+
+- It starts at the focused window and is there as long as nothing moves it. When the focus changes in the
+  meantime by any other way, it goes there.
+- Arrows move it: left and right through all windows in reading order, around the ends; up and down to the
+  nearest window in that direction, in the column or in another row.
+- The pointer moves it when it enters a window. One that lies still does not.
+- A search (`set-overview-highlight`) moves it to the first window that matches, in reading order, and
+  it stays within those; without a match there is no aim. The end of the search puts it back.
+- Enter, a click and a tap focus the window and close the overview. Escape and a click on the backdrop
+  close it, and the focus stays where it was.
+- An action that works on the focused window (close, move, resize, ...) works on the aimed one while the
+  overview is open: that gets the focus first.
+- The frame and the glow are on the aimed window, the beam runs from the left edge of the screen 9 px above
+  the row of the window and down before it, as on the desktop. To the first window of a row it is straight.
+  Not on a canvas, to a floating window and without an aim.
+- The focus ring follows the aim too, for a theme without the frame.
+
+### Input
+
+| | in rows | as upstream |
+| --- | --- | --- |
+| Left, Right, Up, Down | move the aim | focus column, window or workspace |
+| Enter | focuses the aimed window and closes | closes |
+| Escape | closes | closes |
+| pointer over a window | aims at it | - |
+| click, tap on a window | goes there | the same |
+| click, tap on an empty workspace | goes there | the same |
+| click on the backdrop | closes | nothing |
+| wheel, touchpad with two or three fingers | moves the aim in steps | workspace, strip |
+| left button and drag, long press and drag | moves the window | the same |
+| right button and drag, one finger and drag | nothing: there is nothing to scroll | strip, workspace |
+| four fingers up, down | open and close with the fingers | the same |
+
+Dropping: the strip under the pointer takes the window, between its columns or in one of them, and its
+columns part as before. Beside the strips it is the nearest one, so there is no place without an answer.
+The empty box takes it as the first window of a new workspace. There are no places between the strips where a
+drop would insert a workspace: 48 px are taken by the numbers and by the hint before the first column.
+
+### In and out
+
+Every window goes in a straight line from its place on the desktop to its place in the row and changes its
+size on the way, with the progress of `overview-open-close`, so it follows four fingers too. For that the
+position and the zoom of a workspace are both mixed linearly between the desktop and the row. The active
+workspace is over the other ones on the way. Captions, outlines and numbers fade in at their windows over the
+last 30 %: they are drawn over all windows, and before that windows cross each other. On the way out to another workspace or column, the windows go
+straight to where they are going to be: a workspace switch or a scroll of the strip that starts together with
+the closing is not animated by itself.
+
+### Special workspaces
+
+- **Several outputs**: each has its own rows, zoom and margins. There is one aim. Arrows stay on its output.
+- **Canvas**: a cell as large as a screen with what the canvas shows now, cut off at its edges, with an
+  outline. One caption for the active window and the number of windows. Arrows stop there once.
+- **Fullscreen**: a workspace of a fullscreen window has a cell as high as the screen, so that it is the
+  highest of its row; it has no number, as elsewhere.
+- **Hidden** workspaces are not there.
+- **Tabs**: one window is in sight, all of them have captions, and arrows stop at the visible one.
+- **Floating windows** stand over the strip where they are over it now. If they stick out, the cell gets
+  wider.
+
+### Config
+
+```kdl
+overview {
+    backdrop-color "#0A0A0A"           // the background of the desktop; `zoom` and `workspace-label` do nothing
+    rows {                             // the block turns it on; `off` inside turns it off again
+        max-zoom 0.46
+        margins left=32 right=32 top=112 bottom=66   // from the working area, struts included
+        gap 48                         // between strips
+        row-gap 24                     // between the captions of a row and the next one
+
+        font "Geist"                   // default "sans"; sizes in fonts are ignored
+        number-font "Geist Mono"       // default "monospace"
+        color "#A1A1A1"                // captions
+        active-color "#FFFFFF"         // the aimed caption, a match, a lit empty workspace
+        number-color "#808080"         // numbers, the text and the lit line of an empty workspace
+        outline-color "#2E2E2E"        // the line around a window
+        empty-color "#222222"          // the line around an empty workspace
+        empty-text "Drop a window here"
+
+        icon "M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-14z" app-id="^kitty$"   // any number of them
+    }
+}
+```
+
+What the comments do not say is the default. It is global, like the rest of `overview`; blocks of later
+includes merge, and their icons come first. The way takes the time of `animations { overview-open-close }`; in
+the design `duration-ms 420` with `curve "cubic-bezier" 0.22 1 0.36 1`.
+
+### IPC
+
+| Action | |
+| --- | --- |
+| `{"MoveOverviewAim":{"direction":"Left"}}` | `Left`, `Right`, `Up`, `Down`; also a bind: `move-overview-aim "left"` |
+| `{"SetOverviewAim":{"id":7}}` | aims at a window; `null` puts the aim back |
+| `{"ConfirmOverview":{}}` | goes to the aimed window; also a bind. Without rows it is `CloseOverview` |
+| `{"SetOverviewHighlight":{"ids":[7,2],"query":"zen"}}` | `query` is new and may be left out: it is underlined in the captions |
+
+The event `{"OverviewAimChanged":{"id":7}}` tells where the aim is, however it got there; `null` when there is
+none and when the overview closes. `overview-state` has it as `aim`. Without rows it is always `null`.
+
+For the shell: with an empty query arrows are `MoveOverviewAim` and Enter is `ConfirmOverview`. Actions without an
+`id` (`CloseWindow`, `MoveColumnLeft`, ...) work on the aimed window. A shell that chooses among matches by itself
+has to say so with `SetOverviewAim`, or the frame is on another window than the one it goes to.
+
+### Limitations
+
+- The frame is scaled with its window, see "Light on the focused window": its edges are 1 or 2 px wide.
+- Colours of captions change at once, not in the 180 ms of the design.
+- Nothing scrolls by hand if there is too much for the least zoom, only with the aim. A drag cannot reach what is
+  out of sight then.
+- A drop between two strips does not make a workspace there. The last, empty one can be dropped on.
+- A floating window jumps over the strip in the rows when another column gets the focus: its place is the one
+  over what the desktop would show.
+- What a canvas shows is cut off at its cell, and it shows what it shows on the desktop. A match that is out of its
+  sight is dimmed or not without anybody seeing it.
+- `block-out-from` windows have no caption in casts and screen captures.
+- The insert hint before the first column covers the number of the workspace.
+
+### Files
+
+| File | Change |
+| --- | --- |
+| `niri-config/src/overview_rows.rs` (new), `misc.rs`, `lib.rs`, `binds.rs` | `OverviewRows`; the new actions |
+| `niri-ipc/src/{lib,state}.rs`, `src/ipc/{server,client}.rs` | actions, `OverviewDirection`, `OverviewAimChanged`, `aim`, `query` |
+| `src/layout/rows/place.rs` (new) | `place`, `scroll_to`, `next_window`: pure functions |
+| `src/layout/rows.rs` (new) | `Rows` of a monitor: places, cells, windows, their animations, beam; `Layout`: the aim |
+| `src/layout/rows/draw.rs` (new) | outlines, captions, numbers, boxes; the backdrop over the background |
+| `src/render_helpers/caption.rs` (new) | text with an icon and a marked match as a texture, SVG paths |
+| `src/input/rows_ext.rs` (new) | keys, steps of the wheel and the touchpad, pointer, what works on the aimed window |
+| `src/layout/scrolling/rows_ext.rs` (new) | columns of a strip; when its start jumps |
+| `src/layout/{monitor,overview_ext,beam,mod}.rs` | positions, hits, drops and moves between workspaces in rows |
+| `src/layout/{tile,scrolling,floating,workspace}.rs` | `Tile::aimed`: the light is on the aimed tile |
+| `src/niri.rs` | one background under the backdrop |
+| `src/input/{mod,gesture_ext,touch_overview_grab,canvas_actions}.rs` | calls into `rows_ext` |
+| `src/layout/tests/overview/in_rows.rs`, `src/tests/ashd_rows.rs` (new), `src/layout/tests.rs` | tests (`cargo test rows`); rows in the randomized tests |

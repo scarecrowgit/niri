@@ -33,6 +33,8 @@ use crate::window::ResolvedWindowRules;
 
 // ashd: strip arrangement snapshot/restore for canvas mode.
 mod beam_ext; // ashd
+mod rows_ext; // ashd
+pub use rows_ext::StripState; // ashd
 mod strip_snapshot;
 pub use strip_snapshot::{SavedColumn, StripArrangement};
 
@@ -3123,7 +3125,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
                 // And now the drawing logic.
 
                 // For the active tile (which comes first), draw the focus ring.
-                let focus_ring = focus_ring && first;
+                let focus_ring = focus_ring && tile.takes_light(first); // ashd: or the aimed one
                 first = false;
 
                 // In the scrolling layout, we currently use visible only for hidden tabs in the
@@ -3153,10 +3155,11 @@ impl<W: LayoutElement> ScrollingSpace<W> {
             }
         }
 
-        // ashd: the glow of the focused window, under all windows.
-        let active = self.tiles_with_render_positions().next();
+        // ashd: the glow of the focused window, or of the aimed one, under all windows.
+        let mut tiles = self.tiles_with_render_positions().enumerate();
+        let active = tiles.find(|(idx, (tile, _, _))| tile.takes_light(*idx == 0));
         let is_moving = self.columns[self.active_column_idx].is_moving_between_workspaces();
-        if let Some((tile, pos, _)) =
+        if let Some((_, (tile, pos, _))) =
             active.filter(|_| focus_ring && layer.is_normal() != is_moving)
         {
             tile.render_glow(ctx.renderer, pos, &mut |elem| push(elem.into()));

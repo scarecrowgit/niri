@@ -55,6 +55,10 @@ pub struct Tile<W: LayoutElement> {
     /// ashd: the frame of several colours around the focused window, and its glow.
     focus_frame: FocusFrame,
 
+    /// ashd: whether the overview in rows has the light on this tile, or on another one. `None`
+    /// if that goes by the focus.
+    pub(super) aimed: Option<bool>,
+
     /// The shadow around the window.
     shadow: Shadow,
 
@@ -252,6 +256,7 @@ impl<W: LayoutElement> Tile<W> {
             move_y_animation: None,
             alpha_animation: None,
             dimming: None, // ashd
+            aimed: None,   // ashd
             interactive_move_offset: Point::from((0., 0.)),
             unmap_snapshot: None,
             rounded_corner_damage: Default::default(),
@@ -593,6 +598,7 @@ impl<W: LayoutElement> Tile<W> {
     }
 
     pub fn update_render_elements(&mut self, is_active: bool, view_rect: Rectangle<f64, Logical>) {
+        let is_active = self.takes_light(is_active); // ashd
         let rules = self.window.rules();
         let animated_tile_size = self.animated_tile_size();
         let expanded_progress = self.expanded_progress();

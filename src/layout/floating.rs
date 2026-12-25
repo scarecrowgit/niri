@@ -1172,7 +1172,9 @@ impl<W: LayoutElement> FloatingSpace<W> {
             }
 
             // For the active tile, draw the focus ring.
-            let focus_ring = focus_ring && Some(tile.window().id()) == active.as_ref();
+            // ashd: or the aimed one.
+            let is_active = Some(tile.window().id()) == active.as_ref();
+            let focus_ring = focus_ring && tile.takes_light(is_active);
 
             let xray_pos = xray_pos.offset(tile_pos);
             // ashd: zoom transition.
@@ -1193,7 +1195,9 @@ impl<W: LayoutElement> FloatingSpace<W> {
         // ashd: the glow of the focused window, under all windows of this space.
         if focus_ring {
             let mut tiles = self.tiles_with_render_positions();
-            let active = tiles.find(|(tile, _)| Some(tile.window().id()) == active.as_ref());
+            let active = tiles.find(|(tile, _)| {
+                tile.takes_light(Some(tile.window().id()) == active.as_ref()) //
+            });
             if let Some((tile, pos)) =
                 active.filter(|(tile, _)| layer.is_normal() != tile.is_moving_between_workspaces())
             {

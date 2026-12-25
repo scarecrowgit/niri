@@ -329,6 +329,18 @@ impl<W: LayoutElement> Monitor<W> {
             return;
         }
 
+        let level = match focus {
+            BeamFocus::Here => 1.,
+            BeamFocus::Covered => config.dim,
+            BeamFocus::Away => 0.,
+        };
+        if self.is_in_rows() {
+            // To the aimed window, wherever it is.
+            let target = self.rows_beam(&config);
+            self.beam.update(target, level, &config, &self.clock, scale);
+            return;
+        }
+
         // Not to floating windows and on canvases: there are no gaps to run in.
         let has_gaps = !ws.is_hidden()
             && !ws.is_canvas()
@@ -352,11 +364,6 @@ impl<W: LayoutElement> Monitor<W> {
             let route = Route::to(&anchor, view, &config);
             ((anchor.window, is_sliding), route)
         });
-        let level = match focus {
-            BeamFocus::Here => 1.,
-            BeamFocus::Covered => config.dim,
-            BeamFocus::Away => 0.,
-        };
         self.beam.update(target, level, &config, &self.clock, scale);
     }
 }

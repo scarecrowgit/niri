@@ -1,4 +1,5 @@
 use crate::appearance::{Color, WorkspaceShadow, WorkspaceShadowPart, DEFAULT_BACKDROP_COLOR};
+use crate::overview_rows::{OverviewRows, OverviewRowsPart}; // ashd
 use crate::utils::{Flag, MergeWith};
 use crate::FloatOrInt;
 
@@ -125,6 +126,8 @@ pub struct Overview {
     pub workspace_shadow: WorkspaceShadow,
     /// ashd: labels above the workspaces.
     pub workspace_label: WorkspaceLabel,
+    /// ashd: the strips of all workspaces in rows on one screen.
+    pub rows: OverviewRows,
 }
 
 impl Default for Overview {
@@ -134,6 +137,7 @@ impl Default for Overview {
             backdrop_color: DEFAULT_BACKDROP_COLOR,
             workspace_shadow: WorkspaceShadow::default(),
             workspace_label: WorkspaceLabel::default(), // ashd
+            rows: OverviewRows::default(),              // ashd
         }
     }
 }
@@ -149,12 +153,15 @@ pub struct OverviewPart {
     /// ashd: labels above the workspaces.
     #[knuffel(child)]
     pub workspace_label: Option<WorkspaceLabelPart>,
+    /// ashd: the strips of all workspaces in rows on one screen.
+    #[knuffel(child)]
+    pub rows: Option<OverviewRowsPart>,
 }
 
 impl MergeWith<OverviewPart> for Overview {
     fn merge_with(&mut self, part: &OverviewPart) {
         merge!((self, part), zoom, workspace_shadow);
-        merge!((self, part), workspace_label); // ashd
+        merge!((self, part), workspace_label, rows); // ashd
         merge_clone!((self, part), backdrop_color);
     }
 }

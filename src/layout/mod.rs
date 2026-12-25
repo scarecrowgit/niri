@@ -92,6 +92,7 @@ pub mod monitor;
 pub mod opening_window;
 pub mod overview_ext; // ashd
 pub mod ring_spin; // ashd
+pub mod rows; // ashd
 pub mod scratch; // ashd
 pub mod scrolling;
 pub mod shadow;
@@ -409,6 +410,10 @@ pub struct Layout<W: LayoutElement> {
     overview_progress: Option<OverviewProgress>,
     /// ashd: windows that the open overview does not dim; `None` if it dims nothing.
     overview_highlight: Option<std::collections::HashSet<W::Id>>,
+    /// ashd: the aim of the open overview in rows, if something moved it.
+    overview_aim: Option<rows::Aim<W::Id>>,
+    /// ashd: the window under the pointer in the overview in rows.
+    overview_hovered: Option<W::Id>,
     /// Configurable properties of the layout.
     options: Rc<Options>,
 }
@@ -818,6 +823,8 @@ impl<W: LayoutElement> Layout<W> {
             overview_open: false,
             overview_progress: None,
             overview_highlight: None, // ashd
+            overview_aim: None,       // ashd
+            overview_hovered: None,   // ashd
             options: Rc::new(options),
         }
     }
@@ -846,6 +853,8 @@ impl<W: LayoutElement> Layout<W> {
             overview_open: false,
             overview_progress: None,
             overview_highlight: None, // ashd
+            overview_aim: None,       // ashd
+            overview_hovered: None,   // ashd
             options: opts,
         }
     }
@@ -2794,6 +2803,7 @@ impl<W: LayoutElement> Layout<W> {
     pub fn advance_animations(&mut self) {
         let _span = tracy_client::span!("Layout::advance_animations");
 
+        self.sync_overview_aim(); // ashd
         self.update_dimming(); // ashd
 
         let mut dnd_scroll = None;
@@ -2826,7 +2836,8 @@ impl<W: LayoutElement> Layout<W> {
                 let zoom = mon.overview_zoom();
                 scrolled |= mon.dnd_scroll_gesture_scroll(pos_within_output, 1. / zoom);
 
-                if is_scrolling {
+                // ashd: in rows the strips do not scroll.
+                if is_scrolling && !mon.is_in_rows() {
                     if let Some((ws, geo)) = mon.workspace_under(pos_within_output) {
                         let idx = mon.idx_of_ws(ws.id()).unwrap();
                         let ws = &mut mon.workspaces[idx];
@@ -2999,6 +3010,7 @@ impl<W: LayoutElement> Layout<W> {
         let _span = tracy_client::span!("Layout::update_render_elements");
 
         self.update_render_elements_time = self.clock.now();
+        self.sync_overview_aim(); // ashd
 
         self.update_dragged_ring_zoom(); // ashd
         self.cover_light(); // ashd
@@ -3036,10 +3048,16 @@ impl<W: LayoutElement> Layout<W> {
             return;
         };
 
+        let is_in_rows = self.overview_open && !self.options.overview.rows.off; // ashd
         for (idx, mon) in monitors.iter_mut().enumerate() {
             if output.is_none_or(|output| mon.output == *output) {
+                // ashd: in rows the light is where the aim is.
+                let has_focus = match is_in_rows {
+                    true => mon.rows.aim.is_some(),
+                    false => idx == *active_monitor_idx,
+                };
                 let is_active = self.is_active
-                    && idx == *active_monitor_idx
+                    && has_focus
                     && !matches!(self.interactive_move, Some(InteractiveMoveState::Moving(_)));
                 mon.set_overview_progress(self.overview_progress.as_ref());
                 mon.update_render_elements(is_active);
@@ -3047,8 +3065,9 @@ impl<W: LayoutElement> Layout<W> {
                 // ashd
                 let is_moving =
                     matches!(self.interactive_move, Some(InteractiveMoveState::Moving(_)));
+                // Under the switcher as under a surface of the shell, on the desktop and in rows.
                 mon.update_beam(match self.is_active && !self.is_light_covered {
-                    _ if idx != *active_monitor_idx || is_moving => BeamFocus::Away,
+                    _ if !has_focus || is_moving => BeamFocus::Away,
                     true => BeamFocus::Here,
                     false => BeamFocus::Covered,
                 });
@@ -4398,7 +4417,7 @@ impl<W: LayoutElement> Layout<W> {
 
                 move_.pointer_pos_within_output = pointer_pos_within_output;
                 self.interactive_move_retarget_zoom(&mut move_); // ashd
-                // ashd: no snapping until the pointer has left where the move started.
+                                                                 // ashd: no snapping until the pointer has left where the move started.
                 if let Some(from) = move_.canvas_snap_from {
                     let d = move_.pointer_pos_within_output - from;
                     if d.x.hypot(d.y) > 2. * canvas::SNAP_DISTANCE {
@@ -4641,6 +4660,12 @@ impl<W: LayoutElement> Layout<W> {
                             None,
                         );
                     }
+                }
+
+                // ashd: in rows everything makes room for it, from here on.
+                if mon.is_in_rows() {
+                    mon.watch_strips();
+                    mon.refresh_rows();
                 }
 
                 // needed because empty_workspace_above_first could have modified the idx

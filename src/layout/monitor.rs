@@ -15,6 +15,7 @@ use super::canvas::AnimatedZoom; // ashd
 use super::fullscreen_ws::FullscreenReturn; // ashd
 use super::insert_hint_element::{InsertHintElement, InsertHintRenderElement};
 use super::overview_ext::{Partings, WorkspaceMove}; // ashd
+use super::rows::Rows; // ashd
 use super::scrolling::{Column, ColumnWidth};
 use super::tile::Tile;
 use super::workspace::{
@@ -99,6 +100,8 @@ pub struct Monitor<W: LayoutElement> {
     pub(super) overview_needs_redraw: bool,
     /// ashd: the beam of light to the focused window.
     pub(super) beam: Beam<W::Id>,
+    /// ashd: the strips of all workspaces in rows, in the overview.
+    pub(super) rows: Rows<W::Id>,
     /// Clock for driving animations.
     pub(super) clock: Clock,
     /// Configurable properties of the layout as received from the parent layout.
@@ -368,6 +371,7 @@ impl<W: LayoutElement> Monitor<W> {
             workspace_moves: Vec::new(),                   // ashd
             overview_needs_redraw: false,                  // ashd
             beam: Beam::default(),                         // ashd
+            rows: Rows::default(),                         // ashd
             workspace_switch: None,
             clock,
             base_options,
@@ -945,6 +949,8 @@ impl<W: LayoutElement> Monitor<W> {
         // ashd: canvas tiles report unscaled positions; animate from where it is drawn.
         let old_zoom = canvas_tile_zoom(workspace, &window);
         old_render_pos = old_render_pos.upscale(old_zoom);
+        let old_screen_pos = self.rows_screen_pos(source_workspace_idx, old_render_pos); // ashd
+        let workspace = &mut self.workspaces[source_workspace_idx];
 
         let transaction = Transaction::new();
         let removed = workspace.remove_tile(&window, transaction);
@@ -1003,6 +1009,10 @@ impl<W: LayoutElement> Monitor<W> {
         if from_hidden {
             return;
         }
+        // ashd: in rows the workspaces are not above each other.
+        if let Some(pos) = old_screen_pos {
+            old_render_pos = self.rows_pos_within(new_idx, pos);
+        }
 
         // ashd: on a canvas, the tile offset is drawn scaled by the canvas zoom.
         let new_zoom = canvas_tile_zoom(&self.workspaces[new_idx], &window);
@@ -1060,6 +1070,8 @@ impl<W: LayoutElement> Monitor<W> {
             .find_map(|(col, pos)| (col.id() == id).then_some(pos))
             .unwrap();
 
+        let old_screen_pos = self.rows_screen_pos(source_workspace_idx, old_render_pos); // ashd
+        let workspace = &mut self.workspaces[source_workspace_idx];
         let column = workspace.remove_active_column().unwrap();
 
         // Animate vertical movement between workspaces.
@@ -1080,6 +1092,10 @@ impl<W: LayoutElement> Monitor<W> {
         self.add_column(new_idx, column, activate, Some(config));
 
         let new_idx = self.idx_of_ws(new_id).unwrap();
+        // ashd: in rows the workspaces are not above each other.
+        if let Some(pos) = old_screen_pos {
+            old_render_pos = self.rows_pos_within(new_idx, pos);
+        }
         // ashd: a column moved onto a canvas workspace is spilled onto the plane.
         let Some((column, new_render_pos)) = self.workspaces[new_idx]
             .scrolling_mut()
@@ -1158,6 +1174,7 @@ impl<W: LayoutElement> Monitor<W> {
     }
 
     pub fn advance_animations(&mut self) {
+        self.settle_rows(); // ashd
         match &mut self.workspace_switch {
             Some(WorkspaceSwitch::Animation(anim)) => {
                 if anim.is_done() {
@@ -1192,6 +1209,7 @@ impl<W: LayoutElement> Monitor<W> {
             None => (),
         }
         self.beam.advance_animations(); // ashd
+        self.rows.advance_animations(); // ashd
 
         for ws in &mut self.workspaces {
             ws.advance_animations();
@@ -1204,6 +1222,7 @@ impl<W: LayoutElement> Monitor<W> {
             .is_some_and(|s| s.is_animation_ongoing())
             || self.overview_target_zoom.is_animating() // ashd
             || self.are_workspaces_moving() // ashd
+            || self.are_rows_moving() // ashd
             || self.beam.are_animations_ongoing() // ashd
             || self.workspaces.iter().any(|ws| ws.are_animations_ongoing())
     }
@@ -1211,6 +1230,7 @@ impl<W: LayoutElement> Monitor<W> {
     pub fn are_transitions_ongoing(&self) -> bool {
         self.workspace_switch.is_some()
             || self.are_workspaces_moving() // ashd
+            || self.are_rows_moving() // ashd
             || self
                 .workspaces
                 .iter()
@@ -1233,6 +1253,7 @@ impl<W: LayoutElement> Monitor<W> {
         // ashd: in the overview the rings are wider, and only the active window of the active
         // workspace has the one with the focus: the other ones are in sight too.
         self.update_for_overview_zoom();
+        self.light_the_aim(is_active);
         let active_id = self.active_workspace_ref().id();
         let is_in_overview = self.overview_progress.is_some();
         let is_active = |ws: &Workspace<W>| is_active && (!is_in_overview || ws.id() == active_id);
@@ -1249,9 +1270,12 @@ impl<W: LayoutElement> Monitor<W> {
             }
         }
 
+        self.update_rows_picture(); // ashd
         self.insert_hint_render_loc = None;
         if let Some(hint) = &self.insert_hint {
             match hint.workspace {
+                // ashd: in rows the whole box of an empty workspace shows it.
+                InsertWorkspace::Existing(ws_id) if self.is_empty_in_rows(ws_id) => (),
                 InsertWorkspace::Existing(ws_id) => {
                     if let Some(idx) = self.idx_of_ws(ws_id) {
                         let ws = &self.workspaces[idx];
@@ -1261,8 +1285,9 @@ impl<W: LayoutElement> Monitor<W> {
 
                             // Make sure the hint is at least partially visible.
                             // ashd: the workspace may be off screen, see insert_position().
-                            if let (InsertPosition::NewColumn(_), Some(geo)) =
-                                (hint.position, insert_hint_ws_geo)
+                            // ashd: in rows it always is.
+                            if let (InsertPosition::NewColumn(_), Some(geo), false) =
+                                (hint.position, insert_hint_ws_geo, self.is_in_rows())
                             {
                                 let zoom = self.overview_zoom();
                                 let geo = geo.downscale(zoom);
@@ -1545,7 +1570,10 @@ impl<W: LayoutElement> Monitor<W> {
 
     pub fn overview_zoom(&self) -> f64 {
         let progress = self.overview_progress.as_ref().map(|p| p.value());
-        compute_overview_zoom(self.overview_target_zoom.value(), progress) // ashd: per monitor
+        // ashd: per monitor, and with rows that move.
+        let target = self.rows_zoom();
+        let target = target.unwrap_or_else(|| self.overview_target_zoom.value());
+        compute_overview_zoom(target, progress)
     }
 
     pub(super) fn set_overview_progress(&mut self, progress: Option<&super::OverviewProgress>) {
@@ -1577,7 +1605,9 @@ impl<W: LayoutElement> Monitor<W> {
             Some(OverviewProgress::Animation(progress_anim)),
         ) = (&self.workspace_switch, &self.overview_progress)
         {
-            if switch_anim.start_time() == progress_anim.start_time()
+            // ashd: not in rows, where the way is another one.
+            if !self.has_rows()
+                && switch_anim.start_time() == progress_anim.start_time()
                 && (switch_anim.duration().as_secs_f64() - progress_anim.duration().as_secs_f64())
                     .abs()
                     <= 0.001
@@ -1674,12 +1704,18 @@ impl<W: LayoutElement> Monitor<W> {
         };
         let mut visual_idx = 0;
         let offsets = self.workspace_offsets(); // ashd
+        let rows = self.rows_render_locs(); // ashd
 
         // Return position for one-past-last workspace too.
         (0..=self.workspaces.len()).map(move |idx| {
             let vis = visual_idx;
             if !hidden.get(idx).copied().unwrap_or(false) {
                 visual_idx += 1;
+            }
+
+            // ashd
+            if let Some(loc) = rows.get(idx) {
+                return Rectangle::new(*loc, ws_size);
             }
 
             let y = first_ws_y + vis as f64 * ws_height_with_gap;
@@ -1701,6 +1737,7 @@ impl<W: LayoutElement> Monitor<W> {
         cull: bool,
     ) -> impl Iterator<Item = (&Workspace<W>, Rectangle<f64, Logical>)> {
         let output_geo = Rectangle::from_size(self.view_size);
+        let cull = cull && !self.is_in_rows(); // ashd: a strip can be far from its workspace
 
         let geo = self.workspaces_render_geo();
         zip(self.workspaces.iter(), geo)
@@ -1734,6 +1771,7 @@ impl<W: LayoutElement> Monitor<W> {
         cull: bool,
     ) -> impl Iterator<Item = (&mut Workspace<W>, Rectangle<f64, Logical>)> {
         let output_geo = Rectangle::from_size(self.view_size);
+        let cull = cull && !self.is_in_rows(); // ashd
 
         let geo = self.workspaces_render_geo();
         zip(self.workspaces.iter_mut(), geo)
@@ -1747,6 +1785,13 @@ impl<W: LayoutElement> Monitor<W> {
         &self,
         pos_within_output: Point<f64, Logical>,
     ) -> Option<(&Workspace<W>, Rectangle<f64, Logical>)> {
+        // ashd: in rows there is nothing to extend to.
+        if self.is_in_rows() {
+            let cell = self.rows_cell_under(pos_within_output)?;
+            let geo = Rectangle::new(cell.loc, self.workspace_size(self.overview_zoom()));
+            return Some((&self.workspaces[cell.ws_idx], geo));
+        }
+
         let (ws, geo) = self.workspaces_with_render_geo().find_map(|(ws, geo)| {
             // Extend width to entire output.
             let loc = Point::from((0., geo.loc.y));
@@ -1762,11 +1807,21 @@ impl<W: LayoutElement> Monitor<W> {
         &self,
         pos_within_output: Point<f64, Logical>,
     ) -> Option<&Workspace<W>> {
+        // ashd
+        if self.is_in_rows() {
+            return self.workspace_under(pos_within_output).map(|(ws, _)| ws);
+        }
+
         self.workspaces_with_render_geo()
             .find_map(|(ws, geo)| geo.contains(pos_within_output).then_some(ws))
     }
 
     pub fn window_under(&self, pos_within_output: Point<f64, Logical>) -> Option<(&W, HitType)> {
+        // ashd
+        if self.is_in_rows() {
+            return self.rows_window_under(pos_within_output);
+        }
+
         let (ws, geo) = self.workspace_under(pos_within_output)?;
 
         if self.overview_progress.is_some() {
@@ -1795,6 +1850,13 @@ impl<W: LayoutElement> Monitor<W> {
         &self,
         pos_within_output: Point<f64, Logical>,
     ) -> (InsertWorkspace, Rectangle<f64, Logical>) {
+        // ashd
+        if self.is_in_rows() {
+            if let Some(position) = self.rows_insert_position(pos_within_output) {
+                return position;
+            }
+        }
+
         let mut iter = self.workspaces_with_render_geo_idx();
 
         let dummy = Rectangle::default();
@@ -1914,8 +1976,12 @@ impl<W: LayoutElement> Monitor<W> {
             )
         };
 
+        // ashd: captions and lines of the overview in rows.
+        self.render_rows(ctx.renderer, ctx.target, push);
+
         // ashd: working area outlines and corner masks above everything of their workspace.
-        if self.workspaces.iter().any(|ws| ws.has_work_area_decor()) {
+        let has_decor = self.workspaces.iter().any(|ws| ws.has_work_area_decor());
+        if has_decor && !self.is_in_rows() {
             let crop_bounds = if self.workspace_switch.is_some() || self.overview_progress.is_some()
             {
                 Rectangle::new(
@@ -1965,7 +2031,11 @@ impl<W: LayoutElement> Monitor<W> {
             // anchored to the window/column as it moves between workspaces, to prevent overflowing
             // windows from appearing and disappearing.
             let crop_bounds =
-                if cull && (self.workspace_switch.is_some() || self.overview_progress.is_some()) {
+                // ashd: in rows there are no other workspaces above and below, and nothing to crop.
+                if cull
+                    && !self.is_in_rows()
+                    && (self.workspace_switch.is_some() || self.overview_progress.is_some())
+                {
                     Rectangle::new(
                         Point::from((-i32::MAX / 2, 0)),
                         Size::from((i32::MAX, height)),
@@ -1977,7 +2047,13 @@ impl<W: LayoutElement> Monitor<W> {
                     )
                 };
 
-            for (ws, geo) in self.workspaces_with_render_geo_cull(cull) {
+            // ashd: on the way into rows the active workspace is over the other ones.
+            let mut workspaces: Vec<_> = self.workspaces_with_render_geo_cull(cull).collect();
+            if self.is_in_rows() {
+                let active_id = self.active_workspace_ref().id();
+                workspaces.sort_by_key(|(ws, _)| ws.id() != active_id);
+            }
+            for (ws, geo) in workspaces {
                 // Macro instead of closure because ws and insert hint have different elem types.
                 macro_rules! push {
                     () => {{
@@ -1992,7 +2068,8 @@ impl<W: LayoutElement> Monitor<W> {
                 }
 
                 // ashd: the normal layer of a workspace may be clipped to its working area.
-                let clip_bounds = ws.work_area_clip().filter(|_| cull).map(|clip| {
+                let clip = self.rows_canvas_clip(ws).or(ws.work_area_clip());
+                let clip_bounds = clip.filter(|_| cull).map(|clip| {
                     let clip = clip.to_physical_precise_round(scale);
                     clip.intersection(crop_bounds).unwrap_or_default()
                 });
@@ -2084,6 +2161,10 @@ impl<W: LayoutElement> Monitor<W> {
             return;
         };
         let alpha = progress.clamp(0., 1.) as f32;
+        // ashd: workspaces have no edges in rows.
+        if self.is_in_rows() {
+            return;
+        }
 
         let _span = tracy_client::span!("Monitor::render_workspace_shadows");
 

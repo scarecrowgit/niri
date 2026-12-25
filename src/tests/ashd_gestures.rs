@@ -1390,7 +1390,7 @@ fn touch_window_drag_in_the_overview_goes_on_when_the_highlight_changes() {
     finger_down(&mut f, 1, 0, on_window);
     hand_move(&mut f, 520, 1, on_window, (0., 1.));
     assert!(touch_drags_window(&mut f));
-    let action = Action::SetOverviewHighlight(Some(vec![]));
+    let action = Action::SetOverviewHighlight(Some(vec![]), None);
     f.niri_state().do_action(action, false, InputTime::now());
     assert!(touch_drags_window(&mut f));
 }
