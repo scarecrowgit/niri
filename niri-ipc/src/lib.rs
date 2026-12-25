@@ -1229,7 +1229,7 @@ pub enum Action {
         /// Ids of the windows to leave as they are.
         ///
         /// An empty list (`--ids` without values) dims all windows. If `None`, no window is
-        /// dimmed. The overview in rows aims at the first one.
+        /// dimmed. The overview in rows aims at the first one in reading order.
         #[cfg_attr(feature = "clap", arg(long, num_args = 0..))]
         ids: Option<Vec<u64>>,
         /// What was searched for. The overview in rows underlines it in the captions.

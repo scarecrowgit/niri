@@ -2587,8 +2587,8 @@ with the focus. That is the *aim*:
 - Arrows move it: left and right through all windows in reading order, around the ends; up and down to the
   nearest window in that direction, in the column or in another row.
 - The pointer moves it when it enters a window. One that lies still does not.
-- A search (`set-overview-highlight`) moves it to the first of the `ids`, in the order of the list, and it
-  stays within those; without a match there is no aim. The end of the search puts it back.
+- A search (`set-overview-highlight`) moves it to the first window that matches, in reading order, and
+  it stays within those; without a match there is no aim. The end of the search puts it back.
 - Enter, a click and a tap focus the window and close the overview. Escape and a click on the backdrop
   close it, and the focus stays where it was.
 - An action that works on the focused window (close, move, resize, ...) works on the aimed one while the

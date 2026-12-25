@@ -230,8 +230,6 @@ fn actions_of_the_shell() {
         f.double_roundtrip(id);
     };
     search(&mut f, Some(vec![third, second]), Some("w"));
-    assert_eq!(aim(&mut f), Some(third));
-    search(&mut f, Some(vec![second, third]), Some("wi"));
     assert_eq!(aim(&mut f), Some(second));
     let direction = OverviewDirection::Down;
     action(&mut f, niri_ipc::Action::MoveOverviewAim { direction });

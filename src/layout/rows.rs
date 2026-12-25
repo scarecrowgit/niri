@@ -10,6 +10,8 @@
 //! The window that Enter goes to is the *aim*. It is the focused one until the keys, the pointer or
 //! a search move it ([`Layout::overview_aim`]). The frame and the beam are there.
 
+use std::collections::HashSet;
+
 use niri_ipc::OverviewDirection;
 use smithay::output::Output;
 use smithay::utils::{Logical, Physical, Point, Rectangle, Size};
@@ -1028,10 +1030,10 @@ impl<W: LayoutElement> Layout<W> {
         self.close_overview()
     }
 
-    /// A search in the open overview has found these windows, or is over. In rows the first one
-    /// gets the aim, if this is another search than before, and `query` is marked in the captions.
-    pub fn set_overview_search(&mut self, found: Option<Vec<W::Id>>, query: Option<&str>) {
-        let first = found.as_ref().and_then(|ids| ids.first().cloned());
+    /// A search in the open overview has found these windows, or is over. In rows the first one in
+    /// reading order gets the aim, if this is another search than before, and `query` is marked in
+    /// the captions.
+    pub fn set_overview_search(&mut self, found: Option<HashSet<W::Id>>, query: Option<&str>) {
         let is_in_rows = self.is_overview_in_rows();
         let mut is_new = false;
         for mon in self.monitors_mut().filter(|_| is_in_rows) {
@@ -1041,11 +1043,10 @@ impl<W: LayoutElement> Layout<W> {
             }
         }
 
-        let found = found.map(|ids| ids.into_iter().collect());
         is_new |= self.overview_highlight != found;
         self.set_overview_highlight(found);
         if is_new {
-            self.set_overview_aim(first);
+            self.set_overview_aim(None);
         }
     }
 }

@@ -444,15 +444,15 @@ fn a_search_aims_at_its_first_match() {
 
     assert_eq!(search(&mut layout, None), Some(2));
 
-    // The shell says which one is the first, by the order of the ids. Another query is another
-    // search, also if it finds the same.
-    layout.set_overview_search(Some(vec![6, 4]), Some("w"));
-    assert_eq!(aim(&layout), Some(6));
-    layout.set_overview_aim(Some(4));
-    layout.set_overview_search(Some(vec![6, 4]), Some("w"));
+    // Another query is another search, also if it finds the same.
+    let found = || Some([6, 4].into_iter().collect());
+    layout.set_overview_search(found(), Some("w"));
     assert_eq!(aim(&layout), Some(4));
-    layout.set_overview_search(Some(vec![6, 4]), Some("wi"));
+    layout.set_overview_aim(Some(6));
+    layout.set_overview_search(found(), Some("w"));
     assert_eq!(aim(&layout), Some(6));
+    layout.set_overview_search(found(), Some("wi"));
+    assert_eq!(aim(&layout), Some(4));
     layout.set_overview_search(None, None);
     assert_eq!(aim(&layout), Some(2));
 }
@@ -890,7 +890,7 @@ fn captions_say_what_is_there() {
     assert!(captions[0].icon.is_some() && captions[4].icon.is_none());
 
     // What was searched for is marked.
-    layout.set_overview_search(Some(vec![3]), Some("DOW 3"));
+    layout.set_overview_search(Some([3].into_iter().collect()), Some("DOW 3"));
     frame(&mut layout, 0);
     let captions = monitor(&layout, 1).rows.captions();
     let marks: Vec<_> = captions.iter().map(|c| c.mark.clone()).collect();
