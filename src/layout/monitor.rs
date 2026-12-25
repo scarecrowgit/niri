@@ -2047,7 +2047,13 @@ impl<W: LayoutElement> Monitor<W> {
                     )
                 };
 
-            for (ws, geo) in self.workspaces_with_render_geo_cull(cull) {
+            // ashd: on the way into rows the active workspace is over the other ones.
+            let mut workspaces: Vec<_> = self.workspaces_with_render_geo_cull(cull).collect();
+            if self.is_in_rows() {
+                let active_id = self.active_workspace_ref().id();
+                workspaces.sort_by_key(|(ws, _)| ws.id() != active_id);
+            }
+            for (ws, geo) in workspaces {
                 // Macro instead of closure because ws and insert hint have different elem types.
                 macro_rules! push {
                     () => {{

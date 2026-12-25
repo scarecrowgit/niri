@@ -1805,8 +1805,7 @@ impl<W: LayoutElement> Workspace<W> {
         push: &mut dyn FnMut(WorkspaceRenderElement<R>),
     ) {
         // ashd: with an aim every tile knows for itself.
-        let scrolling_focus_ring =
-            focus_ring && (self.has_aim() || !self.floating_is_active());
+        let scrolling_focus_ring = focus_ring && (self.has_aim() || !self.floating_is_active());
         // ashd: canvas → strip transition.
         if let Some((zoom, anchor)) = self.strip_transition_zoom() {
             let origin = anchor.to_physical_precise_round(self.scale.fractional_scale());
@@ -1856,7 +1855,7 @@ impl<W: LayoutElement> Workspace<W> {
 
         let view_rect = Rectangle::from_size(self.view_size);
         let floating_focus_ring = focus_ring && (self.has_aim() || self.floating_is_active()); // ashd
-        // ashd: canvas → strip transition.
+                                                                                               // ashd: canvas → strip transition.
         if let Some((zoom, anchor)) = self.strip_transition_zoom() {
             let origin = anchor.to_physical_precise_round(self.scale.fractional_scale());
             self.floating.render(

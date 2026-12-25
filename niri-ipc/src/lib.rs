@@ -1229,7 +1229,7 @@ pub enum Action {
         /// Ids of the windows to leave as they are.
         ///
         /// An empty list (`--ids` without values) dims all windows. If `None`, no window is
-        /// dimmed.
+        /// dimmed. The overview in rows aims at the first one.
         #[cfg_attr(feature = "clap", arg(long, num_args = 0..))]
         ids: Option<Vec<u64>>,
         /// What was searched for. The overview in rows underlines it in the captions.
@@ -2820,7 +2820,9 @@ mod tests {
             };
             assert_eq!(serde_json::to_string(&action).unwrap(), json);
             let back = serde_json::from_str(json).unwrap();
-            assert!(matches!(back, Action::SetOverviewHighlight { ids: x, query: None } if x == ids));
+            assert!(
+                matches!(back, Action::SetOverviewHighlight { ids: x, query: None } if x == ids)
+            );
         }
     }
 

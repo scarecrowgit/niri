@@ -209,8 +209,8 @@ impl State {
 
     /// Whether this button does nothing over the rows: there it would scroll a strip.
     pub(super) fn rows_ignore_button(&self, button: Option<MouseButton>, mod_down: bool) -> bool {
-        let scrolls = button == Some(MouseButton::Right)
-            || button == Some(MouseButton::Middle) && mod_down;
+        let scrolls =
+            button == Some(MouseButton::Right) || button == Some(MouseButton::Middle) && mod_down;
         scrolls && self.is_pointer_over_rows()
     }
 

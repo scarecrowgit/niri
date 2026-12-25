@@ -298,13 +298,17 @@ impl State {
     /// without a window are ignored.
     pub fn set_overview_highlight(&mut self, ids: Option<Vec<u64>>, query: Option<String>) {
         let layout = &mut self.niri.layout;
-        let ids = ids.map(|ids| {
-            let windows = layout.windows().map(|(_, mapped)| mapped);
-            let windows = windows.filter(|mapped| ids.contains(&mapped.id().get()));
-            windows.map(|mapped| mapped.window.clone()).collect()
+        let found = ids.map(|ids| {
+            // In the order of the ids.
+            let window = |id: u64| {
+                let mut windows = layout.windows().map(|(_, mapped)| mapped);
+                let mapped = windows.find(|mapped| mapped.id().get() == id)?;
+                Some(mapped.window.clone())
+            };
+            ids.into_iter().filter_map(window).collect::<Vec<_>>()
         });
-        layout.set_overview_query(query.filter(|_| ids.is_some()));
-        layout.set_overview_highlight(ids);
+        let query = query.filter(|_| found.is_some());
+        layout.set_overview_search(found, query.as_deref());
     }
 }
 

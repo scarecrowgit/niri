@@ -21,11 +21,11 @@ use super::{FloatingActive, Workspace, WorkspaceAddWindowTarget, WorkspaceRender
 use crate::animation::Animation;
 use crate::input::swipe_tracker::SwipeTracker;
 use crate::layout::canvas::{
-    bounding_box, compensated_frame_width, fit_transform, next_zoom_step, push_to_contain,
-    rect_center, zoom_by_target, CanvasMemory, CanvasPanDirection, CanvasPanGesture, GLIDE_REST,
-    glide_velocity, GLIDE_MIN_SPAN, GLIDE_WINDOW,
-    CanvasTransform, CanvasView, ModeSwitch, CANVAS_CASCADE_STEP, CANVAS_EDGE_PUSH_MARGIN,
-    CANVAS_FIT_PADDING, CANVAS_TOUCHPAD_GESTURE_MOVEMENT,
+    bounding_box, compensated_frame_width, fit_transform, glide_velocity, next_zoom_step,
+    push_to_contain, rect_center, zoom_by_target, CanvasMemory, CanvasPanDirection,
+    CanvasPanGesture, CanvasTransform, CanvasView, ModeSwitch, CANVAS_CASCADE_STEP,
+    CANVAS_EDGE_PUSH_MARGIN, CANVAS_FIT_PADDING, CANVAS_TOUCHPAD_GESTURE_MOVEMENT, GLIDE_MIN_SPAN,
+    GLIDE_REST, GLIDE_WINDOW,
 };
 use crate::layout::canvas_grid::CanvasDecorRenderElement;
 use crate::layout::scrolling::{Column, ColumnWidth, StripArrangement};

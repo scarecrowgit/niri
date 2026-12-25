@@ -210,7 +210,10 @@ fn keys_are_as_before_without_rows() {
     // The new actions change nothing, except that one closes the overview.
     let direction = OverviewDirection::Right;
     action(&mut f, niri_ipc::Action::MoveOverviewAim { direction });
-    action(&mut f, niri_ipc::Action::SetOverviewAim { id: Some(second) });
+    action(
+        &mut f,
+        niri_ipc::Action::SetOverviewAim { id: Some(second) },
+    );
     assert_eq!((aim(&mut f), focus(&mut f)), (None, Some(first)));
     action(&mut f, niri_ipc::Action::ConfirmOverview {});
     settle(&mut f, id);
@@ -227,6 +230,8 @@ fn actions_of_the_shell() {
         f.double_roundtrip(id);
     };
     search(&mut f, Some(vec![third, second]), Some("w"));
+    assert_eq!(aim(&mut f), Some(third));
+    search(&mut f, Some(vec![second, third]), Some("wi"));
     assert_eq!(aim(&mut f), Some(second));
     let direction = OverviewDirection::Down;
     action(&mut f, niri_ipc::Action::MoveOverviewAim { direction });
@@ -258,7 +263,10 @@ fn actions_of_the_shell() {
     assert_eq!(mon_windows(&mut f), 3);
     assert!(is_open(&mut f));
 
-    action(&mut f, niri_ipc::Action::SetOverviewAim { id: Some(second) });
+    action(
+        &mut f,
+        niri_ipc::Action::SetOverviewAim { id: Some(second) },
+    );
     action(&mut f, niri_ipc::Action::ConfirmOverview {});
     assert_eq!((is_open(&mut f), focus(&mut f)), (false, Some(second)));
 }
@@ -337,7 +345,10 @@ fn a_drag_moves_a_window_in_any_direction() {
     let of_second: Vec<_> = windows.iter().filter(|w| w.ws_idx == 1).collect();
     assert_eq!(of_second.len(), 2);
     assert_eq!(of_second[1].column, 1);
-    let ws = &mon.windows().map(|m| (m.id().get(), m.window.clone())).collect::<Vec<_>>();
+    let ws = &mon
+        .windows()
+        .map(|m| (m.id().get(), m.window.clone()))
+        .collect::<Vec<_>>();
     let moved = ws.iter().find(|(id, _)| *id == first).unwrap();
     assert_eq!(of_second[1].id, moved.1);
 }
@@ -583,8 +594,11 @@ fn egl_rows_are_drawn_over_the_plain_backdrop() {
         assert_ne!(picture.at(rect.loc.x + 50., y - 1.), line);
     }
     let above = |picture: &Picture, rect: Rectangle<f64, Logical>| {
-        let rows = (0..3).map(|dy| picture.at(rect.loc.x + 50., rect.loc.y.round() - 2. + dy as f64));
-        rows.map(|[r, g, b]| i32::from(r) - i32::from(g.max(b))).max().unwrap()
+        let rows =
+            (0..3).map(|dy| picture.at(rect.loc.x + 50., rect.loc.y.round() - 2. + dy as f64));
+        rows.map(|[r, g, b]| i32::from(r) - i32::from(g.max(b)))
+            .max()
+            .unwrap()
     };
     let rects = [first, third].map(|id| rect(&mut f, id));
     assert!(above(&picture, rects[0]) > 100);
@@ -598,9 +612,15 @@ fn egl_rows_are_drawn_over_the_plain_backdrop() {
         pixels.any(|(x, y)| picture.at(x, y)[1] > 0x60)
     };
     let below = rects[1].loc + Point::from((0., rects[1].size.h + 10.));
-    assert!(has_text(&picture, Rectangle::new(below, Size::from((100., 20.)))));
+    assert!(has_text(
+        &picture,
+        Rectangle::new(below, Size::from((100., 20.)))
+    ));
     let number = below - Point::from((40., 0.));
-    assert!(has_text(&picture, Rectangle::new(number, Size::from((30., 20.)))));
+    assert!(has_text(
+        &picture,
+        Rectangle::new(number, Size::from((30., 20.)))
+    ));
 
     // The aim moves the frame.
     action(&mut f, niri_ipc::Action::SetOverviewAim { id: Some(third) });
@@ -629,7 +649,9 @@ fn egl_the_backdrop_comes_over_the_background() {
     for step in 0..=10u32 {
         let now = f.niri().clock.now_unadjusted();
         if step > 0 {
-            f.niri().clock.set_unadjusted(now + Duration::from_millis(100));
+            f.niri()
+                .clock
+                .set_unadjusted(now + Duration::from_millis(100));
         }
         f.niri().advance_animations();
         let [_, _, blue] = draw(&mut f).at(3., 3.);
@@ -659,6 +681,9 @@ fn egl_rows_at_rest_have_no_damage() {
         assert_eq!(damage(&mut f), 0);
         assert!(!f.niri().layout.are_animations_ongoing(None));
     }
-    action(&mut f, niri_ipc::Action::SetOverviewAim { id: Some(second) });
+    action(
+        &mut f,
+        niri_ipc::Action::SetOverviewAim { id: Some(second) },
+    );
     assert!(damage(&mut f) > 0);
 }

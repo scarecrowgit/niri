@@ -2587,8 +2587,8 @@ with the focus. That is the *aim*:
 - Arrows move it: left and right through all windows in reading order, around the ends; up and down to the
   nearest window in that direction, in the column or in another row.
 - The pointer moves it when it enters a window. One that lies still does not.
-- A search (`set-overview-highlight`) moves it to the first window that matches, and it stays within those;
-  without a match there is no aim. The end of the search puts it back.
+- A search (`set-overview-highlight`) moves it to the first of the `ids`, in the order of the list, and it
+  stays within those; without a match there is no aim. The end of the search puts it back.
 - Enter, a click and a tap focus the window and close the overview. Escape and a click on the backdrop
   close it, and the focus stays where it was.
 - An action that works on the focused window (close, move, resize, ...) works on the aimed one while the
@@ -2623,8 +2623,9 @@ drop would insert a workspace: 48 px are taken by the numbers and by the hint be
 
 Every window goes in a straight line from its place on the desktop to its place in the row and changes its
 size on the way, with the progress of `overview-open-close`, so it follows four fingers too. For that the
-position and the zoom of a workspace are both mixed linearly between the desktop and the row. Captions,
-outlines and numbers fade in at their windows. On the way out to another workspace or column, the windows go
+position and the zoom of a workspace are both mixed linearly between the desktop and the row. The active
+workspace is over the other ones on the way. Captions, outlines and numbers fade in at their windows over the
+last 30 %: they are drawn over all windows, and before that windows cross each other. On the way out to another workspace or column, the windows go
 straight to where they are going to be: a workspace switch or a scroll of the strip that starts together with
 the closing is not animated by itself.
 
@@ -2639,3 +2640,80 @@ the closing is not animated by itself.
 - **Tabs**: one window is in sight, all of them have captions, and arrows stop at the visible one.
 - **Floating windows** stand over the strip where they are over it now. If they stick out, the cell gets
   wider.
+
+### Config
+
+```kdl
+overview {
+    backdrop-color "#0A0A0A"           // the background of the desktop; `zoom` and `workspace-label` do nothing
+    rows {                             // the block turns it on; `off` inside turns it off again
+        max-zoom 0.46
+        margins left=32 right=32 top=112 bottom=66   // from the working area, struts included
+        gap 48                         // between strips
+        row-gap 24                     // between the captions of a row and the next one
+
+        font "Geist"                   // default "sans"; sizes in fonts are ignored
+        number-font "Geist Mono"       // default "monospace"
+        color "#A1A1A1"                // captions
+        active-color "#FFFFFF"         // the aimed caption, a match, a lit empty workspace
+        number-color "#808080"         // numbers, the text and the lit line of an empty workspace
+        outline-color "#2E2E2E"        // the line around a window
+        empty-color "#222222"          // the line around an empty workspace
+        empty-text "Drop a window here"
+
+        icon "M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-14z" app-id="^kitty$"   // any number of them
+    }
+}
+```
+
+What the comments do not say is the default. It is global, like the rest of `overview`; blocks of later
+includes merge, and their icons come first. The way takes the time of `animations { overview-open-close }`; in
+the design `duration-ms 420` with `curve "cubic-bezier" 0.22 1 0.36 1`.
+
+### IPC
+
+| Action | |
+| --- | --- |
+| `{"MoveOverviewAim":{"direction":"Left"}}` | `Left`, `Right`, `Up`, `Down`; also a bind: `move-overview-aim "left"` |
+| `{"SetOverviewAim":{"id":7}}` | aims at a window; `null` puts the aim back |
+| `{"ConfirmOverview":{}}` | goes to the aimed window; also a bind. Without rows it is `CloseOverview` |
+| `{"SetOverviewHighlight":{"ids":[7,2],"query":"zen"}}` | `query` is new and may be left out: it is underlined in the captions |
+
+The event `{"OverviewAimChanged":{"id":7}}` tells where the aim is, however it got there; `null` when there is
+none and when the overview closes. `overview-state` has it as `aim`. Without rows it is always `null`.
+
+For the shell: with an empty query arrows are `MoveOverviewAim` and Enter is `ConfirmOverview`. Actions without an
+`id` (`CloseWindow`, `MoveColumnLeft`, ...) work on the aimed window. A shell that chooses among matches by itself
+has to say so with `SetOverviewAim`, or the frame is on another window than the one it goes to.
+
+### Limitations
+
+- The frame is scaled with its window, see "Light on the focused window": its edges are 1 or 2 px wide.
+- Colours of captions change at once, not in the 180 ms of the design.
+- Nothing scrolls by hand if there is too much for the least zoom, only with the aim. A drag cannot reach what is
+  out of sight then.
+- A drop between two strips does not make a workspace there. The last, empty one can be dropped on.
+- A floating window jumps over the strip in the rows when another column gets the focus: its place is the one
+  over what the desktop would show.
+- What a canvas shows is cut off at its cell, and it shows what it shows on the desktop. A match that is out of its
+  sight is dimmed or not without anybody seeing it.
+- `block-out-from` windows have no caption in casts and screen captures.
+- The insert hint before the first column covers the number of the workspace.
+
+### Files
+
+| File | Change |
+| --- | --- |
+| `niri-config/src/overview_rows.rs` (new), `misc.rs`, `lib.rs`, `binds.rs` | `OverviewRows`; the new actions |
+| `niri-ipc/src/{lib,state}.rs`, `src/ipc/{server,client}.rs` | actions, `OverviewDirection`, `OverviewAimChanged`, `aim`, `query` |
+| `src/layout/rows/place.rs` (new) | `place`, `scroll_to`, `next_window`: pure functions |
+| `src/layout/rows.rs` (new) | `Rows` of a monitor: places, cells, windows, their animations, beam; `Layout`: the aim |
+| `src/layout/rows/draw.rs` (new) | outlines, captions, numbers, boxes; the backdrop over the background |
+| `src/render_helpers/caption.rs` (new) | text with an icon and a marked match as a texture, SVG paths |
+| `src/input/rows_ext.rs` (new) | keys, steps of the wheel and the touchpad, pointer, what works on the aimed window |
+| `src/layout/scrolling/rows_ext.rs` (new) | columns of a strip; when its start jumps |
+| `src/layout/{monitor,overview_ext,beam,mod}.rs` | positions, hits, drops and moves between workspaces in rows |
+| `src/layout/{tile,scrolling,floating,workspace}.rs` | `Tile::aimed`: the light is on the aimed tile |
+| `src/niri.rs` | one background under the backdrop |
+| `src/input/{mod,gesture_ext,touch_overview_grab,canvas_actions}.rs` | calls into `rows_ext` |
+| `src/layout/tests/overview/in_rows.rs`, `src/tests/ashd_rows.rs` (new), `src/layout/tests.rs` | tests (`cargo test rows`); rows in the randomized tests |

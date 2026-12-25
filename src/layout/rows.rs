@@ -20,8 +20,8 @@ use self::place::{
 };
 use super::beam::{BeamAnchor, Route};
 use super::canvas::AnimatedZoom;
-use super::scrolling::StripState;
 use super::monitor::{InsertWorkspace, Monitor, OverviewProgress, WorkspaceSwitch};
+use super::scrolling::StripState;
 use super::tile::Tile;
 use super::workspace::{Workspace, WorkspaceId};
 use super::{HitType, InteractiveMoveState, Layout, LayoutElement, SizingMode};
@@ -166,7 +166,11 @@ impl<Id> Rows<Id> {
     fn is_moving(&self) -> bool {
         let is_moving = |anim: &Animation| !anim.is_done();
         self.from.as_ref().is_some_and(|(_, anim)| is_moving(anim))
-            || self.strips.iter().filter_map(|strip| strip.shift.as_ref()).any(is_moving)
+            || self
+                .strips
+                .iter()
+                .filter_map(|strip| strip.shift.as_ref())
+                .any(is_moving)
     }
 
     /// Drops the animations that are done.
@@ -352,7 +356,11 @@ impl<W: LayoutElement> Monitor<W> {
     }
 
     fn rows_strips(&self) -> Vec<(WorkspaceId, Strip, Size<f64, Logical>)> {
-        let shown: Vec<_> = self.workspaces.iter().filter(|ws| !ws.is_hidden()).collect();
+        let shown: Vec<_> = self
+            .workspaces
+            .iter()
+            .filter(|ws| !ws.is_hidden())
+            .collect();
         let last = shown.len().saturating_sub(1);
         let strips = shown.into_iter().enumerate().map(|(idx, ws)| {
             let size = ws.rows_extent().size;
@@ -1020,24 +1028,24 @@ impl<W: LayoutElement> Layout<W> {
         self.close_overview()
     }
 
-    /// What was searched for in the open overview, to be marked in the captions.
-    pub fn set_overview_query(&mut self, query: Option<String>) {
-        if !self.is_overview_in_rows() {
-            return;
-        }
-        for mon in self.monitors_mut() {
-            if mon.rows.picture.set_query(query.as_deref()) {
+    /// A search in the open overview has found these windows, or is over. In rows the first one
+    /// gets the aim, if this is another search than before, and `query` is marked in the captions.
+    pub fn set_overview_search(&mut self, found: Option<Vec<W::Id>>, query: Option<&str>) {
+        let first = found.as_ref().and_then(|ids| ids.first().cloned());
+        let is_in_rows = self.is_overview_in_rows();
+        let mut is_new = false;
+        for mon in self.monitors_mut().filter(|_| is_in_rows) {
+            if mon.rows.picture.set_query(query) {
                 mon.overview_needs_redraw = true;
+                is_new = true;
             }
         }
-        // The first match gets the aim, also if the old one matches.
-        self.overview_aim = None;
-        self.sync_overview_aim();
-    }
 
-    /// Ids of the windows that a search has found.
-    #[cfg(test)]
-    pub fn overview_matches(&self) -> Option<&std::collections::HashSet<W::Id>> {
-        self.overview_highlight.as_ref()
+        let found = found.map(|ids| ids.into_iter().collect());
+        is_new |= self.overview_highlight != found;
+        self.set_overview_highlight(found);
+        if is_new {
+            self.set_overview_aim(first);
+        }
     }
 }

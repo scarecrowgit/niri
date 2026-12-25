@@ -555,13 +555,26 @@ mod tests {
         assert_eq!(ends("M1 1h2v2zl1 1")[3], (2., 2.));
 
         // What is wrong ends it.
-        for wrong in ["", "5 5", "M", "M1", "x", "M1 1L", "M1 1zz9", "M1 1A1 1 0 2 0 3 3", "é"] {
+        for wrong in [
+            "",
+            "5 5",
+            "M",
+            "M1",
+            "x",
+            "M1 1L",
+            "M1 1zz9",
+            "M1 1A1 1 0 2 0 3 3",
+            "é",
+        ] {
             assert!(parse_path(wrong).len() <= 3, "{wrong}");
         }
         assert_eq!(ends("M1 1a0 5 0 0 1 3 0"), [(1., 1.), (4., 1.)]);
         assert_eq!(ends("M1 1a5 5 0 0 1 0 0"), [(1., 1.)]);
         // Radii that are too small.
-        assert_eq!(ends("M0 0a1 1 0 0 1 10 0"), [(0., 0.), (5., -5.), (10., 0.)]);
+        assert_eq!(
+            ends("M0 0a1 1 0 0 1 10 0"),
+            [(0., 0.), (5., -5.), (10., 0.)]
+        );
     }
 
     #[test]

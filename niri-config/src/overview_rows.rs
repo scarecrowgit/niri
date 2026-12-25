@@ -208,9 +208,18 @@ mod tests {
                     icon "M5 4h14" app-id="kitty|foot"
                 }
             }
-            overview { rows { row-gap 10; icon "M1 1" app-id="^foot$"; }; }
             "##,
         );
+        // As with an include after it.
+        let mut rows = rows;
+        rows.merge_with(&OverviewRowsPart {
+            row_gap: Some(FloatOrInt(10.)),
+            icons: vec![AppIcon {
+                path: String::from("M1 1"),
+                app_id: "^foot$".parse().unwrap(),
+            }],
+            ..Default::default()
+        });
         assert!(!rows.off);
         assert_eq!((rows.max_zoom, rows.gap, rows.row_gap), (0.4, 40., 10.));
         let margins = RowsMargins {
@@ -220,7 +229,10 @@ mod tests {
             bottom: 66.,
         };
         assert_eq!(rows.margins, margins);
-        assert_eq!((rows.font.as_str(), rows.empty_text.as_str()), ("Geist", ""));
+        assert_eq!(
+            (rows.font.as_str(), rows.empty_text.as_str()),
+            ("Geist", "")
+        );
         let red = Color::from_rgba8_unpremul(0xff, 0, 0, 0xff);
         assert_eq!(rows.active_color, red);
 

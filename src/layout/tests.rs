@@ -1853,7 +1853,9 @@ impl Op {
             Op::HoverOverview { output_idx, px, py } => {
                 let name = format!("output{output_idx}");
                 let output = layout.outputs().find(|o| o.name() == name).cloned();
-                let place = output.as_ref().map(|output| (output, Point::from((px, py))));
+                let place = output
+                    .as_ref()
+                    .map(|output| (output, Point::from((px, py))));
                 layout.hover_overview(place);
             }
             Op::ConfirmOverview => {

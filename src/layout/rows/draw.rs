@@ -36,6 +36,10 @@ const NUMBER_WIDTH: f64 = 26.;
 /// A caption ends this much before the end of its window.
 const CAPTION_END: f64 = 8.;
 
+/// Lines and texts come at the end of the way into the rows, from this share of it on: they are over
+/// all windows, and before that some windows are over other ones.
+const DECOR_START: f64 = 0.7;
+
 /// The icon of an app without one in the config: a window.
 const PLAIN_ICON: &str =
     "M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-12a2 2 0 0 1 2 -2zM3 9h18";
@@ -171,13 +175,14 @@ impl<W: LayoutElement> Monitor<W> {
     /// Computes everything that is drawn besides the windows, for the frame that is about to be
     /// drawn.
     pub(in crate::layout) fn update_rows_picture(&mut self) {
-        let share = self.overview_share();
+        let share = (self.overview_share() - DECOR_START) / (1. - DECOR_START);
+        let share = share.clamp(0., 1.);
         if !self.is_in_rows() || share == 0. {
             let picture = &mut self.rows.picture;
             picture.texts.clear();
             picture.lines.clear();
-            picture.cache.clear();
             if self.overview_progress.is_none() {
+                picture.cache.clear();
                 picture.query = None;
             }
             return;
@@ -464,7 +469,9 @@ impl<W: LayoutElement> Monitor<W> {
             if text.alpha == 0. || is_hidden || !text.area.overlaps(view) {
                 continue;
             }
-            let texture = picture.cache.get(renderer.as_gles_renderer(), &text.caption);
+            let texture = picture
+                .cache
+                .get(renderer.as_gles_renderer(), &text.caption);
             let Some(texture) = texture else { continue };
 
             let size = texture.logical_size();

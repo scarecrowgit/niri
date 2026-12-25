@@ -4396,7 +4396,7 @@ impl<W: LayoutElement> Layout<W> {
 
                 move_.pointer_pos_within_output = pointer_pos_within_output;
                 self.interactive_move_retarget_zoom(&mut move_); // ashd
-                // ashd: no snapping until the pointer has left where the move started.
+                                                                 // ashd: no snapping until the pointer has left where the move started.
                 if let Some(from) = move_.canvas_snap_from {
                     let d = move_.pointer_pos_within_output - from;
                     if d.x.hypot(d.y) > 2. * canvas::SNAP_DISTANCE {

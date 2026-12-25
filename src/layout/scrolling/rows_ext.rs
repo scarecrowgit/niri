@@ -40,7 +40,10 @@ impl StripState {
             let idx = state.xs.iter().position(|(other, _)| *other == id)?;
             Some(state.xs[idx].1 + state.offsets[idx])
         };
-        let ids = self.active.into_iter().chain(self.xs.iter().map(|(id, _)| *id));
+        let ids = self
+            .active
+            .into_iter()
+            .chain(self.xs.iter().map(|(id, _)| *id));
         let mut jumps = ids.filter_map(|id| Some(drawn(before, id)? - drawn(self, id)?));
         jumps.next().unwrap_or(0.)
     }
@@ -64,7 +67,11 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         let columns = columns.map(|((column, data), x)| RowsColumn {
             x,
             width: data.width,
-            windows: column.tiles.iter().map(|t| t.window().id().clone()).collect(),
+            windows: column
+                .tiles
+                .iter()
+                .map(|t| t.window().id().clone())
+                .collect(),
             shown_tab: (column.display_mode == ColumnDisplay::Tabbed)
                 .then_some(column.active_tile_idx),
         });

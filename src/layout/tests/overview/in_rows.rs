@@ -273,7 +273,8 @@ fn windows_go_straight_to_the_rows_and_back() {
     // To another workspace and another column: without a detour, however it is closed.
     let window_7 = drawn(&layout, 7);
     let output = output(&layout, 1);
-    let ways: [&dyn Fn(&mut Layout<TestWindow>); 3] = [
+    type Way<'a> = &'a dyn Fn(&mut Layout<TestWindow>);
+    let ways: [Way; 3] = [
         &|layout| {
             layout.set_overview_aim(Some(7));
             layout.confirm_overview();
@@ -306,7 +307,11 @@ fn windows_go_straight_to_the_rows_and_back() {
             check(rects, &rows, &desktop, idx as f64 / 10.);
         }
 
-        let back = [Op::FocusWorkspace(0), Op::FocusColumn(2), Op::ToggleOverview];
+        let back = [
+            Op::FocusWorkspace(0),
+            Op::FocusColumn(2),
+            Op::ToggleOverview,
+        ];
         check_ops_on_layout(&mut layout, back);
         settle(&mut layout);
     }
@@ -438,6 +443,18 @@ fn a_search_aims_at_its_first_match() {
     assert_eq!(tile(&layout, 1).dimming_alpha(), 0.22);
 
     assert_eq!(search(&mut layout, None), Some(2));
+
+    // The shell says which one is the first, by the order of the ids. Another query is another
+    // search, also if it finds the same.
+    layout.set_overview_search(Some(vec![6, 4]), Some("w"));
+    assert_eq!(aim(&layout), Some(6));
+    layout.set_overview_aim(Some(4));
+    layout.set_overview_search(Some(vec![6, 4]), Some("w"));
+    assert_eq!(aim(&layout), Some(4));
+    layout.set_overview_search(Some(vec![6, 4]), Some("wi"));
+    assert_eq!(aim(&layout), Some(6));
+    layout.set_overview_search(None, None);
+    assert_eq!(aim(&layout), Some(2));
 }
 
 #[test]
@@ -781,7 +798,10 @@ fn more_than_fits_scrolls_with_the_aim() {
     layout.set_overview_aim(Some(9));
     settle(&mut layout);
     let rects = [1, 9].map(|id| drawn(&layout, id));
-    assert!(!is_in_sight(&layout, 1) && is_in_sight(&layout, 9), "{rects:?}");
+    assert!(
+        !is_in_sight(&layout, 1) && is_in_sight(&layout, 9),
+        "{rects:?}"
+    );
     layout.move_overview_aim(Up);
     let before = drawn(&layout, 8);
     settle(&mut layout);
@@ -850,7 +870,10 @@ fn captions_say_what_is_there() {
     settle(&mut layout);
     let texts = |layout: &Layout<TestWindow>| -> Vec<String> {
         let captions = monitor(layout, 1).rows.captions();
-        captions.iter().map(|caption| caption.text.clone()).collect()
+        captions
+            .iter()
+            .map(|caption| caption.text.clone())
+            .collect()
     };
     let expected = [
         "Window 1",
@@ -867,8 +890,7 @@ fn captions_say_what_is_there() {
     assert!(captions[0].icon.is_some() && captions[4].icon.is_none());
 
     // What was searched for is marked.
-    layout.set_overview_query(Some(String::from("DOW 3")));
-    layout.set_overview_highlight(Some([3].into_iter().collect()));
+    layout.set_overview_search(Some(vec![3]), Some("DOW 3"));
     frame(&mut layout, 0);
     let captions = monitor(&layout, 1).rows.captions();
     let marks: Vec<_> = captions.iter().map(|c| c.mark.clone()).collect();

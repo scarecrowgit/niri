@@ -5,8 +5,8 @@ use bitflags::bitflags;
 use knuffel::errors::DecodeError;
 use miette::miette;
 use niri_ipc::{
-    ColumnDisplay, LayoutSwitchTarget, OverviewDirection, PositionChange, SizeChange, WorkspaceMode,
-    WorkspaceReferenceArg,
+    ColumnDisplay, LayoutSwitchTarget, OverviewDirection, PositionChange, SizeChange,
+    WorkspaceMode, WorkspaceReferenceArg,
 };
 use smithay::input::keyboard::keysyms::KEY_NoSymbol;
 use smithay::input::keyboard::xkb::{keysym_from_name, KEYSYM_CASE_INSENSITIVE, KEYSYM_NO_FLAGS};
