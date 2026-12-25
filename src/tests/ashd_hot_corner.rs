@@ -84,13 +84,24 @@ fn button(f: &mut Fixture, id: ClientId, state: wl_pointer::ButtonState) {
     f.double_roundtrip(id);
 }
 
+/// What the log says about the corner that the pointer is in.
+#[track_caller]
+fn assert_outcome(f: &mut Fixture, expected: &str) {
+    assert_eq!(f.niri().hot_corner_outcome.as_deref(), Some(expected));
+}
+
 fn is_open(f: &mut Fixture) -> bool {
     f.niri().layout.is_overview_open()
 }
 
 /// Whether the pointer, coming from the middle, toggles the overview in the corner.
 fn toggles(f: &mut Fixture, id: ClientId) -> bool {
-    move_pointer(f, id, 900, 500);
+    toggles_from(f, id, 900)
+}
+
+/// The same, coming from this far to the right.
+fn toggles_from(f: &mut Fixture, id: ClientId, x: u32) -> bool {
+    move_pointer(f, id, x, 500);
     let before = is_open(f);
     move_pointer(f, id, 0, 0);
     is_open(f) != before
@@ -104,6 +115,8 @@ fn a_capture_holds_the_hot_corner() {
     // The capture has the pointer there, as everywhere.
     let layer = f.niri().pointer_contents.layer.clone();
     assert!(layer.is_some());
+    let reason = r#"the surface "ashd-overlay-modal" is over it"#;
+    assert_outcome(&mut f, &format!("ignored, {reason}"));
 
     // The pointer that is still there when it goes does nothing. Coming again is something else.
     close(&mut f, id, &surface);
@@ -128,6 +141,11 @@ fn a_region_dragged_to_the_hot_corner_is_not_lost() {
         open_capture(&mut f, id);
         button(&mut f, id, wl_pointer::ButtonState::Pressed);
         assert!(!toggles(&mut f, id));
+        let reason = match opens_after {
+            true => "a button is held on a surface",
+            false => r#"the surface "ashd-overlay-modal" is over it"#,
+        };
+        assert_outcome(&mut f, &format!("ignored, {reason}"));
         button(&mut f, id, wl_pointer::ButtonState::Released);
         move_pointer(&mut f, id, 0, 0);
         assert_eq!(is_open(&mut f), opens_after);
@@ -206,11 +224,17 @@ fn a_hot_corner_works_over_a_fullscreen_window_with_the_option() {
         let (mut f, id) = set_up(option);
         open_fullscreen(&mut f, id);
         assert_eq!(toggles(&mut f, id), works, "{option}");
+        if !works {
+            let reason = "there is a fullscreen window, and hot-corners-over-fullscreen is off";
+            assert_outcome(&mut f, &format!("ignored, {reason}"));
+        }
         if works {
+            assert_outcome(&mut f, "opened the overview");
             // Staying there does nothing, coming again closes it, and staying nothing again.
             move_pointer(&mut f, id, 0, 0);
             assert!(is_open(&mut f));
             assert!(toggles(&mut f, id) && !is_open(&mut f));
+            assert_outcome(&mut f, "closed the overview");
             f.niri_complete_animations();
             move_pointer(&mut f, id, 0, 0);
             assert!(!is_open(&mut f));
@@ -227,6 +251,9 @@ fn a_hot_corner_leaves_a_constrained_pointer_alone() {
         f.double_roundtrip(id);
         assert!(f.niri().is_pointer_constrained());
         assert!(!toggles(&mut f, id));
+        // A locked pointer does not get there at all. The virtual one of this test does.
+        let reason = "the client has locked or confined the pointer";
+        assert_outcome(&mut f, &format!("ignored, {reason}"));
 
         f.client(id).state.release_pointer();
         f.double_roundtrip(id);
@@ -247,6 +274,9 @@ fn a_capture_holds_the_hot_corner_over_a_fullscreen_window() {
         let keyboard = KeyboardInteractivity::Exclusive;
         let surface = open_layer(&mut f, id, Layer::Overlay, keyboard, size);
         assert!(!toggles(&mut f, id), "{size:?}");
+        if size != SCREEN {
+            assert_outcome(&mut f, "ignored, an overlay has the keyboard for itself");
+        }
         close(&mut f, id, &surface);
         move_pointer(&mut f, id, 0, 0);
         assert!(!is_open(&mut f));
@@ -296,4 +326,16 @@ fn a_hot_corner_and_the_edge_reveal_leave_each_other_alone() {
     move_pointer(&mut f, id, 900, 500);
     settle_edges(&mut f);
     assert!(toggles(&mut f, id) && is_open(&mut f));
+
+    // A pointer that stays there after the overview has closed is one at the edge: the rail comes
+    // out and has the corner until the pointer goes away.
+    assert!(toggles(&mut f, id) && !is_open(&mut f));
+    f.niri_complete_animations();
+    f.double_roundtrip(id);
+    settle_edges(&mut f);
+    assert!(!toggles_from(&mut f, id, 30));
+    assert_outcome(&mut f, r#"ignored, the surface "ashd-rail" is over it"#);
+    move_pointer(&mut f, id, 900, 500);
+    settle_edges(&mut f);
+    assert!(toggles(&mut f, id));
 }

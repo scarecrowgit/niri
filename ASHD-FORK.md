@@ -1449,6 +1449,12 @@ everything that is drawn over the window:
 
 Four fingers up open the overview over a fullscreen window without any option.
 
+### In the log
+
+With or without the options, a pointer that comes into a hot corner writes one line at the `debug` level, and one more
+if the answer changes while it is there: `hot corner at 0, 0: opened the overview`, `closed the overview` or
+`ignored, ` with the reason, such as `ignored, the surface "ashd-rail" is over it`.
+
 Files: `src/input/hot_corner_ext.rs`; `contents_under` in `src/niri.rs` and the two pointer motions in
 `src/input/mod.rs` ask it. Tests: `src/tests/ashd_hot_corner.rs`.
 
