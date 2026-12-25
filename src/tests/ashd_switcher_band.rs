@@ -46,9 +46,10 @@ const DESIGN: &str = r##"
     }
 "##;
 
+/// Without a renderer: that takes EGL, which there is not in the sandbox of a nix build. Tests that
+/// draw add one, and their names start with `egl_`, which that build skips.
 fn set_up(config: &str) -> (Fixture, ClientId) {
     let mut f = Fixture::with_config(Config::parse_mem(config).unwrap());
-    f.niri_state().backend.headless().add_renderer().unwrap();
     f.add_output(1, SIZE);
     let id = f.add_client();
     for size in [(910, 1004), (449, 496)] {
@@ -151,6 +152,7 @@ fn beam_opacity(f: &mut Fixture) -> f64 {
 #[test]
 fn egl_band_has_the_places_and_colors_of_the_design() {
     let (mut f, id) = set_up(DESIGN);
+    f.niri_state().backend.headless().add_renderer().unwrap();
     key(&mut f, id, LWIN, true);
     key(&mut f, id, TAB, true);
     settle(&mut f);
@@ -315,13 +317,14 @@ fn a_row_that_fits_is_in_the_middle_and_a_longer_one_scrolls() {
         }
         settle(f);
     };
-    // Where the first preview starts, by its line.
+    // Where the first preview starts: the first place where the pointer chooses something.
     let first_x = |f: &mut Fixture, id: ClientId| {
         key(f, id, LWIN, true);
         key(f, id, TAB, true);
         settle(f);
-        let picture = draw(f);
-        let x = (0..1920).find(|x| picture.at(*x, 500) == [0x2e; 3]);
+        let ui = &mut f.niri().window_mru_ui;
+        let mut places = (0..1920).map(|x| Point::from((f64::from(x) + 0.5, 500.)));
+        let x = places.position(|pos| ui.pointer_motion(pos).is_some());
         key(f, id, TAB, false);
         key(f, id, LWIN, false);
         settle(f);
