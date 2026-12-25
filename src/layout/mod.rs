@@ -398,6 +398,8 @@ pub struct Layout<W: LayoutElement> {
     clock: Clock,
     /// Time that we last updated render elements for.
     update_render_elements_time: Duration,
+    /// ashd: the light of the focused window is out because the switcher has one.
+    is_light_covered: bool,
     /// Whether the overview is open.
     ///
     /// This is a boolean flag that controls things like where input goes to. The actual animation
@@ -812,6 +814,7 @@ impl<W: LayoutElement> Layout<W> {
             dnd: None,
             clock,
             update_render_elements_time: Duration::ZERO,
+            is_light_covered: false, // ashd
             overview_open: false,
             overview_progress: None,
             overview_highlight: None, // ashd
@@ -839,6 +842,7 @@ impl<W: LayoutElement> Layout<W> {
             dnd: None,
             clock,
             update_render_elements_time: Duration::ZERO,
+            is_light_covered: false, // ashd
             overview_open: false,
             overview_progress: None,
             overview_highlight: None, // ashd
@@ -2976,12 +2980,28 @@ impl<W: LayoutElement> Layout<W> {
         false
     }
 
+    /// ashd: one light at a time: puts out the one of the focused window ([`focus_frame`]) and dims
+    /// the beam from the next update of the render elements on.
+    pub fn set_light_covered(&mut self, covered: bool) {
+        self.is_light_covered = covered;
+    }
+
+    fn cover_light(&mut self) {
+        let covered = self.is_light_covered;
+        for ws in self.workspaces_mut() {
+            for tile in ws.tiles_mut() {
+                tile.focus_frame_mut().set_covered(covered);
+            }
+        }
+    }
+
     pub fn update_render_elements(&mut self, output: Option<&Output>) {
         let _span = tracy_client::span!("Layout::update_render_elements");
 
         self.update_render_elements_time = self.clock.now();
 
         self.update_dragged_ring_zoom(); // ashd
+        self.cover_light(); // ashd
         let zoom = self.interactive_move_overview_zoom(); // ashd
         if let Some(InteractiveMoveState::Moving(move_)) = &mut self.interactive_move {
             if output.is_none_or(|output| move_.output == *output) {
@@ -3027,7 +3047,7 @@ impl<W: LayoutElement> Layout<W> {
                 // ashd
                 let is_moving =
                     matches!(self.interactive_move, Some(InteractiveMoveState::Moving(_)));
-                mon.update_beam(match self.is_active {
+                mon.update_beam(match self.is_active && !self.is_light_covered {
                     _ if idx != *active_monitor_idx || is_moving => BeamFocus::Away,
                     true => BeamFocus::Here,
                     false => BeamFocus::Covered,

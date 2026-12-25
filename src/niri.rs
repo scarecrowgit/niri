@@ -2104,7 +2104,8 @@ impl State {
             self.niri.reset_pointer_inactivity_timer();
         }
 
-        if binds_changed {
+        // ashd: the band adds one.
+        if binds_changed || recent_windows_changed {
             self.niri.window_mru_ui.update_binds();
         }
 
@@ -4846,6 +4847,9 @@ impl Niri {
         self.update_edge_reveal_placements(output); // ashd
         self.update_drop_hint(output); // ashd
         self.update_xray_render_elements(output);
+        // ashd
+        self.layout
+            .set_light_covered(self.window_mru_ui.has_light());
         self.layout.update_render_elements(output);
         // ashd: over the scratchpad panel the drop hint replaces the insert hint.
         if let Some(hint_output) = self.drop_hint.as_ref().map(|h| h.output.clone()) {

@@ -33,6 +33,8 @@ pub struct FocusFrame {
     config: niri_config::FocusFrame,
     clock: Clock,
     lit: bool,
+    /// The light is elsewhere: in the switcher.
+    covered: bool,
     /// From nothing to all of the frame, and to the full glow, since the tile was lit.
     light_up: Option<Animation>,
     glow_up: Option<Animation>,
@@ -127,6 +129,7 @@ impl FocusFrame {
             config,
             clock,
             lit: false,
+            covered: false,
             light_up: None,
             glow_up: None,
             zoom: 1.,
@@ -152,9 +155,14 @@ impl FocusFrame {
         self.zoom = zoom.max(0.001);
     }
 
+    /// While it is covered it cannot be lit.
+    pub fn set_covered(&mut self, covered: bool) {
+        self.covered = covered;
+    }
+
     /// Lights the frame up, or puts it out, which is immediate.
     pub fn set_lit(&mut self, lit: bool) {
-        let lit = lit && !self.config.off;
+        let lit = lit && !self.config.off && !self.covered;
         if self.lit != lit {
             self.lit = lit;
             let start = |config| Animation::new(self.clock.clone(), 0., 1., 0., config);

@@ -2522,3 +2522,99 @@ replace the earlier ones. `animations { off; }` makes the animations immediate.
 | `src/layout/monitor.rs` | `beam` field, which counts in the ongoing animations; drawn at the end of `render_workspaces` |
 | `src/layout/overview_ext.rs`, `src/layout/focus_ring.rs` | the zoom for the frame; `is_transparent` |
 | `src/layout/tests/focus_light.rs`, `src/tests/ashd_focus_light.rs` (new), `src/layout/tests.rs` | tests (`cargo test focus_light`, `cargo test beam`); light in the randomized configs |
+
+## The switcher as a band
+
+The recent-windows switcher (Super+Tab) in the look of the ashd desktop: a band across the middle of the
+screen with previews of one height, an icon and the title under each, a frame of light around the chosen
+one, and a row of key hints. **Off by default**: without `band {}` the switcher looks and works as
+upstream's. Its keys, order, scopes and filters are the same in both looks.
+
+### Config
+
+Lumen:
+
+```kdl
+recent-windows {
+    previews { max-height 236; max-scale 1; }  // these two are upstream's
+    band {                              // the block turns it on; `off` inside turns it off again
+        height 400                      // with its lines; in the middle of the screen
+        padding 40                      // from the top of the band to the previews
+        gap 20                          // between the previews
+        background-color "#0A0A0A"
+        line-color "#2E2E2E"            // of the band, the previews and the keys
+        line-width 1
+        scrim-color "#0A0A0AA8"         // over everything else, on all outputs
+        font "Geist"                    // family; a size in it is ignored
+        key-font "Geist Mono"
+        text-color "#808080"
+        active-text-color "#FFFFFF"     // title and icon of the chosen window
+        icon "M5 4h14a2 2 0 0 1 2 2v12z" app-id="kitty"  // path data of an SVG, box 24 x 24
+        icon "M5 5h14v14H5z"            // for all other apps; without it they have none
+        key "Tab" "Next"                // hints, as written: they bind nothing
+        key "Esc" "Stay here"
+        frame {                         // the options of `layout { focus-frame {} }`; none without it
+            width 1.5
+            fade top=0.8 bottom=0.28
+        }
+    }
+}
+```
+
+Ash, the same layout with its accent:
+
+```kdl
+recent-windows {
+    previews { max-height 236; max-scale 1; }
+    band {
+        background-color "#111110"
+        line-color "#2A2A27"
+        scrim-color "#111110A8"
+        text-color "#96938B"
+        active-text-color "#DAD7CF"
+        // icon, key and font as above
+        frame { width 1.5; stop "#E0A458"; }
+    }
+}
+```
+
+The defaults are the values of the first block, with the fonts `sans` and `monospace` and without icons
+and keys. In a later block `icon`s add up (the last one for an app counts) and `key`s replace the earlier
+ones. A path that cannot be read is an error of the config. It is drawn as a line 1.6 wide with round
+ends, not filled. All commands of path data work; other SVG elements have to be written as a path.
+
+### Behaviour
+
+- Previews are as high as `max-height`, or less for a window that would be drawn larger than
+  `max-scale`, and at most half a screen wide. Lower ones are in the middle of the row. A row that does
+  not fit on the screen scrolls, as upstream.
+- Previews are drawn with the filter of zoomed-out canvases ("Zoom-out quality"), so that small text in
+  them can be read.
+- The titles are cut at the width of their preview, with an ellipsis.
+- `Delete` closes the chosen window while the band is open, next to the keys that are bound to
+  `close-window`. A bind of `Delete` to something that works in the switcher comes first.
+- The panel with the scopes is there only if the scope is not "all": the keys A, O, W and S work as
+  upstream, and without it nothing would say why windows are missing.
+- An urgent window has a line in `active-text-color`. `highlight {}` is for the normal look only.
+- **One light at a time.** While the band with a `frame` is on the screen, the `focus-frame` of the
+  window is out and the `focus-beam` is dimmed, as under a surface of the shell. They come back when the
+  band has faded out. A quick tap, for which the switcher does not show up, changes nothing. The
+  normal look and a band without a `frame` leave the light where it is.
+- The frame lights up again with every choice, from the left to the right.
+
+### Limitations
+
+- The icons come from the config: niri does not look for desktop files or icon themes.
+- The hints do not follow the binds.
+- An empty scope or filter shows the band with the keys only.
+
+### Files
+
+| File | Change |
+| --- | --- |
+| `niri-config/src/switcher_band.rs` (new) | `SwitcherBand`, `BandIcon`, `BandKey`; `IconPath`, a parser of path data; tests |
+| `niri-config/src/{recent_windows,lib}.rs` | `recent_windows.band`; module |
+| `src/ui/mru/band.rs` (new) | `BandLayout` (the places, pure), `BandElements`; the edge and the title of a preview |
+| `src/ui/mru.rs` | the band where the looks differ; `strut`, `gap`, `stride` split off; `has_light`; `Delete` |
+| `src/layout/mod.rs`, `src/layout/focus_frame.rs`, `src/niri.rs` | `set_light_covered`: the light of the window under the band |
+| `src/ui/mru/tests.rs`, `src/tests/ashd_switcher_band.rs` (new) | tests (`cargo test band`, `cargo test light`) |
