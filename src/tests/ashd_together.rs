@@ -98,8 +98,8 @@ fn set_aim(f: &mut Fixture, id: u64) {
     layout.set_overview_aim(Some(window));
 }
 
-/// The light, which is never at two places on the screen, and the opacity of the beam. Workspaces out
-/// of sight are not updated, so what is lit there does not count.
+/// The light, which is never at two places on the screen, and the opacity of the beam. Workspaces
+/// out of sight are not updated, so what is lit there does not count.
 #[track_caller]
 fn light(f: &mut Fixture) -> (Light, f64) {
     f.niri().update_render_elements(None);
@@ -270,8 +270,14 @@ fn together_the_aim_waits_under_the_band() {
 fn egl_together_the_aimed_window_has_an_edge_under_the_band() {
     // A low band without a scrim, and only one color for the outlines.
     let config = ALL_ON
-        .replace("band {", "band { height 20; padding 0; scrim-color \"#00000000\";")
-        .replace("rows {}", "backdrop-color \"#000000\"; rows { outline-color \"#00ff00\"; }");
+        .replace(
+            "band {",
+            "band { height 20; padding 0; scrim-color \"#00000000\";",
+        )
+        .replace(
+            "rows {}",
+            "backdrop-color \"#000000\"; rows { outline-color \"#00ff00\"; }",
+        );
     let mut f = Fixture::with_config(Config::parse_mem(&config).unwrap());
     f.niri_state().backend.headless().add_renderer().unwrap();
     f.add_output(1, (1920, 1080));

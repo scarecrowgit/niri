@@ -36,8 +36,8 @@ const NUMBER_WIDTH: f64 = 26.;
 /// A caption ends this much before the end of its window.
 const CAPTION_END: f64 = 8.;
 
-/// Lines and texts come at the end of the way into the rows, from this share of it on: they are over
-/// all windows, and before that some windows are over other ones.
+/// Lines and texts come at the end of the way into the rows, from this share of it on: they are
+/// over all windows, and before that some windows are over other ones.
 const DECOR_START: f64 = 0.7;
 
 /// The icon of an app without one in the config: a window.
