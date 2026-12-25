@@ -846,13 +846,18 @@ impl State {
         let canvas = ws.as_ref().is_some_and(|(_, _, canvas)| *canvas);
 
         let mut action = classify_touchpad_swipe(fingers, cx, cy, canvas, overview, mod_down);
-        // In rows there is nothing to scroll and no way to a workspace: three fingers move the aim.
+        // In rows there is nothing to scroll and no way to a workspace. Three fingers move the aim
+        // to the sides. Up and down they do what four do: of four that go down the touchpad may
+        // see only three, as the lowest one looks like a resting thumb to libinput.
         if self.niri.layout.is_overview_in_rows() {
             match action {
-                SwipeAction::ViewOffset | SwipeAction::WorkspaceSwitch => {
+                SwipeAction::ViewOffset => {
+                    debug!("touchpad swipe: {fingers} fingers, decided to move the aim");
                     self.niri.overview_aim_swipe = Some(Default::default());
                     return;
                 }
+                SwipeAction::WorkspaceSwitch if cy < 0. => action = SwipeAction::SwipeUp,
+                SwipeAction::WorkspaceSwitch => action = SwipeAction::SwipeDown,
                 SwipeAction::WorkspaceSwitchHorizontal => action = SwipeAction::Ignore,
                 _ => (),
             }
