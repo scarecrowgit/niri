@@ -73,6 +73,7 @@ pub mod canvas_pan_grab; // ashd
 pub mod click_grab;
 mod decor_actions; // ashd
 pub mod gesture_ext; // ashd
+mod hot_corner_ext; // ashd
 mod layer_focus_hook; // ashd
 pub mod move_grab;
 pub mod pick_color_grab;
@@ -3136,6 +3137,8 @@ impl State {
             }
             self.niri.pointer_inside_hot_corner = true;
         }
+        // ashd: once it is free again, the pointer has to come there anew.
+        self.niri.pointer_inside_hot_corner |= under.hot_corner_held;
 
         // Activate a new confinement if necessary.
         self.niri.maybe_activate_pointer_constraint();
@@ -3228,6 +3231,8 @@ impl State {
             }
             self.niri.pointer_inside_hot_corner = true;
         }
+        // ashd: once it is free again, the pointer has to come there anew.
+        self.niri.pointer_inside_hot_corner |= under.hot_corner_held;
 
         self.niri.maybe_activate_pointer_constraint();
 

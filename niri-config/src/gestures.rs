@@ -1,4 +1,4 @@
-use crate::utils::MergeWith;
+use crate::utils::{Flag, MergeWith};
 use crate::FloatOrInt;
 
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
@@ -6,6 +6,9 @@ pub struct Gestures {
     pub dnd_edge_view_scroll: DndEdgeViewScroll,
     pub dnd_edge_workspace_switch: DndEdgeWorkspaceSwitch,
     pub hot_corners: HotCorners,
+    /// ashd: hot corners do nothing while a surface of the overlay layer has the keyboard for
+    /// itself.
+    pub hot_corners_off_under_overlay: bool,
 }
 
 #[derive(knuffel::Decode, Debug, Default, Clone, Copy, PartialEq)]
@@ -16,6 +19,8 @@ pub struct GesturesPart {
     pub dnd_edge_workspace_switch: Option<DndEdgeWorkspaceSwitchPart>,
     #[knuffel(child)]
     pub hot_corners: Option<HotCorners>,
+    #[knuffel(child)]
+    pub hot_corners_off_under_overlay: Option<Flag>,
 }
 
 impl MergeWith<GesturesPart> for Gestures {
@@ -24,6 +29,7 @@ impl MergeWith<GesturesPart> for Gestures {
             (self, part),
             dnd_edge_view_scroll,
             dnd_edge_workspace_switch,
+            hot_corners_off_under_overlay,
         );
         merge_clone!((self, part), hot_corners);
     }
@@ -109,4 +115,30 @@ pub struct HotCorners {
     pub bottom_left: bool,
     #[knuffel(child)]
     pub bottom_right: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Config;
+
+    #[test]
+    fn hot_corners_off_under_overlay_is_a_flag() {
+        let parse = |text: &str| Config::parse_mem(text).unwrap().gestures;
+        assert!(!parse("gestures {}").hot_corners_off_under_overlay);
+        let mut on = parse("gestures { hot-corners-off-under-overlay; }");
+        assert!(on.hot_corners_off_under_overlay);
+
+        // An included file with corners keeps it, and may turn it off.
+        on.merge_with(&GesturesPart {
+            hot_corners: Some(HotCorners::default()),
+            ..Default::default()
+        });
+        assert!(on.hot_corners_off_under_overlay);
+        on.merge_with(&GesturesPart {
+            hot_corners_off_under_overlay: Some(Flag(false)),
+            ..Default::default()
+        });
+        assert!(!on.hot_corners_off_under_overlay);
+    }
 }
