@@ -250,7 +250,8 @@ impl<W: LayoutElement> Monitor<W> {
             let Some(tile) = tiles.find(|tile| *tile.window().id() == window.id) else {
                 continue;
             };
-            // The frame, or the ring, is there instead. A ring is not on one that covers the screen.
+            // The frame, or the ring, is there instead. A ring is not on one that covers the
+            // screen.
             let has_ring = tile.sizing_mode() == SizingMode::Normal && !tile.focus_ring().is_off();
             let has_light = !tile.options().layout.focus_frame.off || has_ring;
             let is_lit = tile.takes_light(false) || (!self.overview_open && self.is_active(window));

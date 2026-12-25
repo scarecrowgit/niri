@@ -784,7 +784,8 @@ fn tabs_floating_windows_and_fullscreen_have_their_places() {
     };
     let (ids, alpha, route) = light(&layout);
     assert_eq!((ids, alpha), (vec![7], 1.));
-    assert_close(route.unwrap().end, fullscreen.loc - Point::from((0., 0.5)), 1.);
+    let end = fullscreen.loc - Point::from((0., 0.5));
+    assert_close(route.unwrap().end, end, 1.);
     check_ops_on_layout(&mut layout, [Op::ToggleOverview]);
     settle(&mut layout);
     let (_, alpha, route) = light(&layout);
