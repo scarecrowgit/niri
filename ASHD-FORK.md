@@ -2616,10 +2616,19 @@ with the focus. That is the *aim*:
 | click, tap on a window | goes there | the same |
 | click, tap on an empty workspace | goes there | the same |
 | click on the backdrop | closes | nothing |
-| wheel, touchpad with two or three fingers | moves the aim in steps | workspace, strip |
+| wheel, touchpad with two fingers, or three to the side | moves the aim in steps | workspace, strip |
+| touchpad with three fingers up, down | the same as four | workspace |
 | left button and drag, long press and drag | moves the window | the same |
 | right button and drag, one finger and drag | nothing: there is nothing to scroll | strip, workspace |
 | four fingers up, down | open and close with the fingers | the same |
+
+Three fingers up and down on the touchpad do what four do because it does not always tell them apart: libinput
+leaves out a finger that it takes for a resting thumb, the lowest one if it comes late or lags behind, as in a
+hand that moves down. Every touchpad gesture in the open overview has a line in the log (`debug`) with the
+number of fingers and what was decided.
+
+Known gap: libinput may also call a swipe a pinch, if two of the fingers do not start in the same direction. The
+overview does nothing with a pinch, so such a swipe is lost, in rows and without them. The log has a line for it.
 
 Dropping: the strip under the pointer takes the window, between its columns or in one of them, and its
 columns part as before. Beside the strips it is the nearest one, so there is no place without an answer.
