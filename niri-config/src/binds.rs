@@ -5,7 +5,7 @@ use bitflags::bitflags;
 use knuffel::errors::DecodeError;
 use miette::miette;
 use niri_ipc::{
-    ColumnDisplay, LayoutSwitchTarget, PositionChange, SizeChange, WorkspaceMode,
+    ColumnDisplay, LayoutSwitchTarget, OverviewDirection, PositionChange, SizeChange, WorkspaceMode,
     WorkspaceReferenceArg,
 };
 use smithay::input::keyboard::keysyms::KEY_NoSymbol;
@@ -626,7 +626,12 @@ pub enum Action {
     CanvasRemoveRegion(#[knuffel(argument)] String),
     // ashd: searching in the overview.
     #[knuffel(skip)]
-    SetOverviewHighlight(Option<Vec<u64>>),
+    SetOverviewHighlight(Option<Vec<u64>>, Option<String>),
+    // ashd: the aim of the overview in rows.
+    MoveOverviewAim(#[knuffel(argument, str)] OverviewDirection),
+    #[knuffel(skip)]
+    SetOverviewAim(Option<u64>),
+    ConfirmOverview,
 }
 
 impl From<niri_ipc::Action> for Action {
@@ -1019,7 +1024,13 @@ impl From<niri_ipc::Action> for Action {
             ),
             niri_ipc::Action::CanvasRemoveRegion { name } => Self::CanvasRemoveRegion(name),
             // ashd: searching in the overview.
-            niri_ipc::Action::SetOverviewHighlight { ids } => Self::SetOverviewHighlight(ids),
+            niri_ipc::Action::SetOverviewHighlight { ids, query } => {
+                Self::SetOverviewHighlight(ids, query)
+            }
+            // ashd: the aim of the overview in rows.
+            niri_ipc::Action::MoveOverviewAim { direction } => Self::MoveOverviewAim(direction),
+            niri_ipc::Action::SetOverviewAim { id } => Self::SetOverviewAim(id),
+            niri_ipc::Action::ConfirmOverview {} => Self::ConfirmOverview,
         }
     }
 }

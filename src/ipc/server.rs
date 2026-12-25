@@ -464,7 +464,8 @@ async fn process(ctx: &ClientCtx, request: Request) -> Reply {
         Request::OverviewState => {
             let state = ctx.event_stream_state.borrow();
             let is_open = state.overview.is_open;
-            Response::OverviewState(Overview { is_open })
+            let aim = state.overview.aim; // ashd
+            Response::OverviewState(Overview { is_open, aim })
         }
         Request::Casts => {
             let state = ctx.event_stream_state.borrow();
@@ -1053,14 +1054,21 @@ impl State {
         let mut state = server.event_stream_state.borrow_mut();
         let state = &mut state.overview;
         let is_open = self.niri.layout.is_overview_open();
+        let aim = self.niri.layout.overview_aim(); // ashd
+        let aim = aim.map(|mapped| mapped.id().get());
 
-        if state.is_open == is_open {
-            return;
+        if state.is_open != is_open {
+            let event = Event::OverviewOpenedOrClosed { is_open };
+            state.apply(event.clone());
+            server.send_event(event);
         }
 
-        let event = Event::OverviewOpenedOrClosed { is_open };
-        state.apply(event.clone());
-        server.send_event(event);
+        // ashd
+        if state.aim != aim {
+            let event = Event::OverviewAimChanged { id: aim };
+            state.apply(event.clone());
+            server.send_event(event);
+        }
     }
 
     pub fn ipc_refresh_casts(&mut self) {

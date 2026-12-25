@@ -78,6 +78,7 @@ pub mod move_grab;
 pub mod pick_color_grab;
 pub mod pick_window_grab;
 pub mod resize_grab;
+pub mod rows_ext; // ashd
 pub mod scratch_actions; // ashd
 pub mod scroll_swipe_gesture;
 pub mod scroll_tracker;
@@ -938,11 +939,16 @@ impl State {
         }
 
         // ashd: the shell sends highlights by itself, not to interrupt a drag or a swipe.
-        if !matches!(action, Action::SetOverviewHighlight(_)) {
+        if !matches!(
+            action,
+            Action::SetOverviewHighlight(..) | Action::SetOverviewAim(_)
+        ) {
             if let Some(touch) = self.niri.seat.get_touch() {
                 touch.cancel(self);
             }
         }
+
+        self.focus_aim_for(&action); // ashd: in the overview in rows
 
         // ashd: remember the focus for canvas reveal / edge-push.
         let canvas_hook = canvas_actions::CanvasActionHook::new(&action, self);
@@ -2881,7 +2887,11 @@ impl State {
                 self.do_decor_action(action);
             }
             // ashd: searching in the overview.
-            Action::SetOverviewHighlight(ids) => self.set_overview_highlight(ids),
+            Action::SetOverviewHighlight(ids, query) => self.set_overview_highlight(ids, query),
+            // ashd: the aim of the overview in rows.
+            action @ (Action::MoveOverviewAim(_)
+            | Action::SetOverviewAim(_)
+            | Action::ConfirmOverview) => self.do_rows_action(action),
         }
 
         // ashd: canvas reveal / edge-push after keyboard focus and move actions.
@@ -3087,6 +3097,7 @@ impl State {
         self.niri.handle_focus_follows_mouse(&under);
 
         self.niri.pointer_contents.clone_from(&under);
+        self.hover_overview(&under, new_pos); // ashd
 
         // ashd: relative motion over a window drawn scaled is scaled down like the position.
         let rel_scale = under.scaled_input_zoom().unwrap_or(1.);
@@ -3191,6 +3202,7 @@ impl State {
         self.niri.handle_focus_follows_mouse(&under);
 
         self.niri.pointer_contents.clone_from(&under);
+        self.hover_overview(&under, pos); // ashd
 
         pointer.motion(
             self,
@@ -3357,6 +3369,12 @@ impl State {
             self.niri.tablet_cursor_location = None;
 
             let is_overview_open = self.niri.layout.is_overview_open();
+
+            // ashd: in rows there is nothing to scroll by dragging.
+            if !pointer.is_grabbed() && self.rows_ignore_button(button, mod_down) {
+                self.niri.suppressed_buttons.insert(button_code);
+                return;
+            }
 
             if is_overview_open && !pointer.is_grabbed() && button == Some(MouseButton::Right) {
                 if let Some((output, ws)) = self.niri.workspace_under_cursor(true) {
@@ -3603,6 +3621,8 @@ impl State {
 
                 // FIXME: granular.
                 self.niri.queue_redraw_all();
+            } else if self.click_rows_backdrop(button) {
+                // ashd: the overview in rows is closed now.
             } else if let Some(output) = self.niri.output_under_cursor() {
                 self.niri.layout.focus_output(&output);
 
@@ -3729,6 +3749,22 @@ impl State {
                 timestamp,
                 should_handle_in_overview,
                 no_mods,
+            ) {
+                return;
+            }
+        }
+
+        // ashd: scrolling moves the aim of the overview in rows.
+        {
+            let mods = self.niri.seat.get_keyboard().unwrap().modifier_state();
+            let horizontal = event.amount(Axis::Horizontal).unwrap_or(0.);
+            let vertical = event.amount(Axis::Vertical).unwrap_or(0.);
+            if self.scroll_rows(
+                source,
+                Point::from((horizontal, vertical)),
+                (horizontal_amount_v120, vertical_amount_v120),
+                modifiers_from_state(mods),
+                should_handle_in_overview,
             ) {
                 return;
             }
@@ -4603,6 +4639,11 @@ impl State {
             return;
         }
 
+        // ashd: one that moves the aim of the overview in rows.
+        if self.swipe_rows(Point::from((delta_x, delta_y))) {
+            return;
+        }
+
         let timestamp = Duration::from_micros(event.time().micros());
 
         // ashd: all of a swipe that began here is ours, also when a key ended its gesture.
@@ -4687,6 +4728,7 @@ impl State {
     fn on_gesture_swipe_end<I: InputBackend>(&mut self, event: I::GestureSwipeEndEvent) {
         let deciding = self.niri.gesture_swipe_3f_cumulative.take().is_some();
         let began = std::mem::take(&mut self.niri.gesture_swipe_fingers) != 0;
+        self.niri.overview_aim_swipe = None; // ashd
         self.niri.gesture_swipe_swallow = false;
         self.niri.gesture_swipe_ws_horizontal = false;
 
@@ -6287,8 +6329,14 @@ fn make_binds_iter<'a>(
     // Screenshot UI binds already disable themselves when it's closed.
     let screenshot_binds = screenshot_ui.binds();
 
-    let overview_binds = overview_focused
+    let is_in_rows = !config.overview.rows.off; // ashd
+    let overview_binds = (overview_focused && !is_in_rows)
         .then(hardcoded_overview_binds)
+        .into_iter()
+        .flatten();
+    // ashd
+    let rows_binds = (overview_focused && is_in_rows)
+        .then(rows_ext::hardcoded_binds)
         .into_iter()
         .flatten();
 
@@ -6297,7 +6345,8 @@ fn make_binds_iter<'a>(
         .chain(general_binds)
         .chain(mru_binds)
         .chain(mru_open_binds)
-        .chain(overview_binds);
+        .chain(overview_binds)
+        .chain(rows_binds); // ashd
 
     // The GlobalShortcuts portal binds go last.
     #[cfg(feature = "dbus")]

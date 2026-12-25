@@ -622,7 +622,7 @@ fn overview_label_redraws_when_a_workspace_gets_a_name() {
 
 /// Runs the action that the shell sends over IPC.
 fn set_highlight(f: &mut Fixture, ids: Option<Vec<u64>>) {
-    let action = niri_ipc::Action::SetOverviewHighlight { ids };
+    let action = niri_ipc::Action::SetOverviewHighlight { ids, query: None };
     f.niri_state()
         .do_action(Action::from(action), false, InputTime::now());
 }

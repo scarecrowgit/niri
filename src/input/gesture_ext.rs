@@ -846,6 +846,17 @@ impl State {
         let canvas = ws.as_ref().is_some_and(|(_, _, canvas)| *canvas);
 
         let mut action = classify_touchpad_swipe(fingers, cx, cy, canvas, overview, mod_down);
+        // In rows there is nothing to scroll and no way to a workspace: three fingers move the aim.
+        if self.niri.layout.is_overview_in_rows() {
+            match action {
+                SwipeAction::ViewOffset | SwipeAction::WorkspaceSwitch => {
+                    self.niri.overview_aim_swipe = Some(Default::default());
+                    return;
+                }
+                SwipeAction::WorkspaceSwitchHorizontal => action = SwipeAction::Ignore,
+                _ => (),
+            }
+        }
         if action == SwipeAction::Resize {
             let factor = self.touchpad_gesture_factor(&output);
             if !self.gesture_resize_begin(None, factor) {

@@ -554,6 +554,10 @@ pub fn handle_msg(mut msg: Msg, json: bool, print_request: bool) -> anyhow::Resu
                     Event::TouchpadToggled { on } => {
                         println!("Touchpad enabled: {on}");
                     }
+                    // ashd: the aim of the overview in rows.
+                    Event::OverviewAimChanged { id } => {
+                        println!("Overview aim changed: {id:?}");
+                    }
                     // ashd: canvas mode, canvas and strip views.
                     Event::WorkspaceModeChanged { id, mode } => {
                         println!("Workspace {id}: mode changed to {mode:?}");
@@ -608,11 +612,15 @@ pub fn handle_msg(mut msg: Msg, json: bool, print_request: bool) -> anyhow::Resu
                 return Ok(());
             }
 
-            let Overview { is_open } = response;
+            let Overview { is_open, aim } = response; // ashd: aim
             if is_open {
                 println!("Overview is open.");
             } else {
                 println!("Overview is closed.");
+            }
+            // ashd
+            if let Some(id) = aim {
+                println!("Aimed at window {id}.");
             }
         }
         Msg::Casts => {

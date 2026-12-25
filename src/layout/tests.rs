@@ -6,6 +6,7 @@ use niri_config::{
     CenterFocusedColumn, FloatOrInt, OutputName, Struts, TabIndicatorLength, TabIndicatorPosition,
     WorkspaceMode, WorkspaceReference,
 };
+use niri_ipc::OverviewDirection; // ashd
 use proptest::prelude::*;
 use proptest_derive::Arbitrary;
 use smithay::output::{Mode, PhysicalProperties, Subpixel};
@@ -24,6 +25,7 @@ mod fullscreen;
 mod fullscreen_ws; // ashd
 mod mode_switch; // ashd
 mod overview; // ashd
+mod rows; // ashd
 mod scratch; // ashd
 mod work_area; // ashd
 mod ws_by_index; // ashd
@@ -434,6 +436,15 @@ fn arbitrary_workspace_mode() -> impl Strategy<Value = WorkspaceMode> {
     prop_oneof![Just(WorkspaceMode::Strip), Just(WorkspaceMode::Canvas)]
 }
 
+fn arbitrary_overview_direction() -> impl Strategy<Value = OverviewDirection> {
+    prop_oneof![
+        Just(OverviewDirection::Left),
+        Just(OverviewDirection::Right),
+        Just(OverviewDirection::Up),
+        Just(OverviewDirection::Down),
+    ]
+}
+
 fn arbitrary_canvas_pan_direction() -> impl Strategy<Value = CanvasPanDirection> {
     prop_oneof![
         Just(CanvasPanDirection::Left),
@@ -745,6 +756,16 @@ enum Op {
         #[proptest(strategy = "prop::option::of(prop::collection::vec(1..=5usize, 0..3))")]
         ids: Option<Vec<usize>>,
     },
+    MoveOverviewAim(#[proptest(strategy = "arbitrary_overview_direction()")] OverviewDirection),
+    HoverOverview {
+        #[proptest(strategy = "1..=5usize")]
+        output_idx: usize,
+        #[proptest(strategy = "0f64..2000f64")]
+        px: f64,
+        #[proptest(strategy = "0f64..2000f64")]
+        py: f64,
+    },
+    ConfirmOverview,
     InteractiveMoveBegin {
         #[proptest(strategy = "1..=5usize")]
         window: usize,
@@ -1823,6 +1844,16 @@ impl Op {
             // ashd
             Op::SetOverviewHighlight { ids } => {
                 layout.set_overview_highlight(ids.map(|ids| ids.into_iter().collect()));
+            }
+            Op::MoveOverviewAim(direction) => layout.move_overview_aim(direction),
+            Op::HoverOverview { output_idx, px, py } => {
+                let name = format!("output{output_idx}");
+                let output = layout.outputs().find(|o| o.name() == name).cloned();
+                let place = output.as_ref().map(|output| (output, Point::from((px, py))));
+                layout.hover_overview(place);
+            }
+            Op::ConfirmOverview => {
+                layout.confirm_overview();
             }
             Op::InteractiveMoveBegin {
                 window,
@@ -4443,12 +4474,14 @@ proptest! {
     fn random_operations_dont_panic(
         ops: Vec<Op>,
         layout_config in arbitrary_layout_part(),
+        in_rows in any::<bool>(), // ashd
     ) {
         // eprintln!("{ops:?}");
-        let options = Options {
+        let mut options = Options {
             layout: niri_config::Layout::from_part(&layout_config),
             ..Default::default()
         };
+        options.overview.rows.off = !in_rows; // ashd
 
         check_ops_with_options(options, ops);
     }

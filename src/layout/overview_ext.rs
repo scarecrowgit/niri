@@ -65,6 +65,8 @@ const LABEL_SIZE: f64 = 13.;
 
 /// Opacity of the windows that are not in the highlight.
 pub const DIMMED_ALPHA: f32 = 0.25;
+/// The same in the overview in rows.
+pub const ROWS_DIMMED_ALPHA: f32 = 0.22;
 
 /// Zoom of the open overview at which `workspaces` rows and the `widest` strip (in screen widths)
 /// fit on the screen, between [`ZOOM_FLOOR`] and `max`.
@@ -315,6 +317,11 @@ impl<W: LayoutElement> Monitor<W> {
     /// Fits the overview zoom to the current workspaces and columns: with an animation if the
     /// overview is on screen, at once otherwise.
     pub fn refresh_overview_zoom(&mut self) {
+        if self.has_rows() {
+            self.refresh_rows();
+            return;
+        }
+
         // Clamp to some sane values.
         let max = self.options.overview.zoom.clamp(0.0001, 0.75);
         let view_width = self.view_size().w;
@@ -378,8 +385,13 @@ impl<W: LayoutElement> Monitor<W> {
         let zoom = self.overview_zoom();
         let width = self.view_size().w;
         let beside = f64::max((width / zoom - width) / 2., 0.);
+        let is_in_rows = self.is_in_rows();
         for ws in &mut self.workspaces {
-            ws.set_beside(beside);
+            // In rows all of the strip is in sight.
+            ws.set_beside(match is_in_rows {
+                true => share * f64::max(ws.scrolling().strip_width(), width),
+                false => beside,
+            });
             let zoom = zoom * ws.canvas_zoom();
             for tile in ws.tiles_mut() {
                 tile.set_ring_zoom(zoom, share);
@@ -389,7 +401,8 @@ impl<W: LayoutElement> Monitor<W> {
 
     /// Updates the texts of the workspace labels, if they are on the screen.
     fn update_labels(&mut self) {
-        if self.options.overview.workspace_label.off || self.overview_progress.is_none() {
+        let is_off = self.options.overview.workspace_label.off || self.has_rows();
+        if is_off || self.overview_progress.is_none() {
             return;
         }
 
@@ -420,7 +433,7 @@ impl<W: LayoutElement> Monitor<W> {
     ) {
         let config = &self.options.overview.workspace_label;
         let share = self.overview_share();
-        if config.off || share == 0. {
+        if config.off || self.has_rows() || share == 0. {
             return;
         }
 
@@ -568,6 +581,10 @@ impl<W: LayoutElement> Monitor<W> {
         let (first, last) = self.row_stops();
         let gap = self.workspace_gap(self.overview_zoom());
         let row = self.workspace_size_with_gap(self.overview_zoom()).h;
+        // Rows that are too long scroll with the aim.
+        if self.is_in_rows() {
+            return None;
+        }
         // The sizes are rounded, so a row that just fits may miss it by some pixels.
         if last - first < gap / row / 2. {
             return None;
@@ -642,8 +659,12 @@ impl<W: LayoutElement> Monitor<W> {
     ///
     /// May be nested: what the inner call has taken care of is not a change for the outer one.
     pub(super) fn animate_workspace_moves(&mut self, change: impl FnOnce(&mut Self)) {
-        if self.overview_progress.is_none() {
+        if self.overview_progress.is_none() || self.has_rows() {
             change(self);
+            // The rows have a way of their own to get there.
+            if self.are_rows_stale() {
+                self.refresh_rows();
+            }
             return;
         }
 
@@ -709,6 +730,12 @@ impl<W: LayoutElement> Layout<W> {
     /// Not under a dragged window: the places to drop it would move away from the pointer.
     pub(super) fn refresh_overview_zoom(&mut self) {
         if self.interactive_move.is_some() && self.overview_progress.is_some() {
+            // But a workspace that came or went has to get its place in the rows.
+            for mon in self.monitors_mut() {
+                if mon.are_rows_stale() {
+                    mon.refresh_rows();
+                }
+            }
             return;
         }
 
@@ -774,7 +801,12 @@ impl<W: LayoutElement> Layout<W> {
             return;
         }
 
+        if self.overview_highlight != ids {
+            // The first match gets the aim.
+            self.overview_aim = None;
+        }
         self.overview_highlight = ids;
+        self.sync_overview_aim();
         self.update_dimming();
     }
 
@@ -794,12 +826,16 @@ impl<W: LayoutElement> Layout<W> {
             move_.tile.dim_to(1., config);
         }
 
+        let dimmed_alpha = match self.options.overview.rows.off {
+            true => DIMMED_ALPHA,
+            false => ROWS_DIMMED_ALPHA,
+        };
         let highlight = self.overview_highlight.as_ref();
         let update = |ws: &mut Workspace<W>| {
             let mut changed = false;
             for tile in ws.tiles_mut() {
                 let is_dimmed = highlight.is_some_and(|ids| !ids.contains(tile.window().id()));
-                let alpha = if is_dimmed { DIMMED_ALPHA } else { 1. };
+                let alpha = if is_dimmed { dimmed_alpha } else { 1. };
                 changed |= tile.dim_to(f64::from(alpha), config);
             }
             changed

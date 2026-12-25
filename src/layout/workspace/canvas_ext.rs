@@ -971,7 +971,7 @@ impl<W: LayoutElement> Workspace<W> {
     ) {
         let zoom = self.canvas_zoom();
         let view_rect = self.floating_view_rect();
-        let focus_ring = focus_ring && self.floating_is_active();
+        let focus_ring = focus_ring && (self.has_aim() || self.floating_is_active());
 
         // Title labels go on top of the windows (elements pushed first are drawn on top).
         if layer.is_normal() {

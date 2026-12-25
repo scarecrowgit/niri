@@ -46,6 +46,8 @@ enum GestureState {
     ViewOffset,
     WorkspaceSwitch,
     InteractiveMove,
+    /// ashd: in the overview in rows there is nothing to scroll.
+    Nothing,
 }
 
 impl TouchOverviewGrab {
@@ -127,6 +129,12 @@ impl TouchOverviewGrab {
 
             // Check if the gesture moved far enough to decide. Threshold copied from libadwaita.
             if c.x * c.x + c.y * c.y >= 16. * 16. {
+                // ashd
+                if layout.is_overview_in_rows() {
+                    self.gesture = GestureState::Nothing;
+                    return true;
+                }
+
                 if let Some(ws_id) = self.workspace_id.filter(|_| c.x.abs() > c.y.abs()) {
                     if let Some((ws_idx, ws)) = layout.find_workspace_by_id(ws_id) {
                         if ws.current_output() == Some(&self.output) {
@@ -156,7 +164,11 @@ impl TouchOverviewGrab {
         }
 
         // Do nothing if still recognizing.
-        if matches!(self.gesture, GestureState::Recognizing) {
+        // ashd: or if there is nothing to do.
+        if matches!(
+            self.gesture,
+            GestureState::Recognizing | GestureState::Nothing
+        ) {
             return true;
         }
 
@@ -164,7 +176,7 @@ impl TouchOverviewGrab {
         self.last_location = self.new_location;
 
         let ongoing = match self.gesture {
-            GestureState::Recognizing => unreachable!(),
+            GestureState::Recognizing | GestureState::Nothing => unreachable!(), // ashd
             GestureState::ViewOffset => layout
                 .view_offset_gesture_update(-delta.x, timestamp, false)
                 .is_some(),
@@ -204,6 +216,7 @@ impl TouchOverviewGrab {
         let release = taken_over.map(|time| time + Duration::from_secs(1));
         match self.gesture {
             GestureState::Recognizing if taken_over.is_some() => (), // ashd
+            GestureState::Nothing => (),                             // ashd
             GestureState::Recognizing => {
                 // Tap to activate.
                 layout.focus_output(&self.output);
@@ -234,6 +247,9 @@ impl TouchOverviewGrab {
                     if let Some(ws_idx) = ws_idx {
                         layout.toggle_overview_to_workspace(ws_idx);
                     }
+                } else if layout.is_overview_in_rows() {
+                    // ashd: a tap beside everything closes the overview in rows.
+                    layout.close_overview();
                 }
 
                 if let Some(window) = self.window.as_ref() {

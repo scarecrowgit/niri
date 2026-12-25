@@ -443,6 +443,8 @@ pub struct Niri {
     pub gesture_swipe_swallow: bool,
     /// ashd: the decided touchpad swipe switches workspaces with its horizontal movement.
     pub gesture_swipe_ws_horizontal: bool,
+    /// ashd: fingers on the touchpad move the aim of the overview in rows.
+    pub overview_aim_swipe: Option<crate::input::rows_ext::AimSwipe>,
     /// ashd: the touchpad pinch resizes a window (Mod + pinch).
     pub pinch_resize: bool,
     /// ashd: ongoing gesture resize (touchpad Mod+3-finger swipe, touchscreen 4-finger drag).
@@ -3123,6 +3125,7 @@ impl Niri {
             gesture_swipe_fingers: 0,
             gesture_swipe_swallow: false,
             gesture_swipe_ws_horizontal: false,
+            overview_aim_swipe: None,
             pinch_resize: false,
             gesture_resize: None,
             canvas_scroll_pan: false,
@@ -4889,9 +4892,18 @@ impl Niri {
 
                 state.xray.workspaces.clear();
                 let mon = self.layout.monitor_for_output(out).unwrap();
-                for (ws, geo) in mon.workspaces_with_render_geo() {
-                    let bg_color = ws.render_background().color();
-                    state.xray.workspaces.push((geo, bg_color));
+                if mon.is_in_rows() {
+                    // ashd: there is one background for all of them until the backdrop covers it.
+                    if !mon.is_background_covered() {
+                        let bg_color = mon.active_workspace_ref().render_background().color();
+                        let geo = Rectangle::from_size(mon.view_size());
+                        state.xray.workspaces.push((geo, bg_color));
+                    }
+                } else {
+                    for (ws, geo) in mon.workspaces_with_render_geo() {
+                        let bg_color = ws.render_background().color();
+                        state.xray.workspaces.push((geo, bg_color));
+                    }
                 }
                 // ashd: before anything reads the colour.
                 let backdrop_color = mon.backdrop_color(state.backdrop_color);
@@ -5193,7 +5205,14 @@ impl Niri {
                 }};
             }
 
-            for (ws, geo) in mon.workspaces_with_render_geo() {
+            // ashd: in the overview in rows the background stays where it is, once.
+            let is_in_rows = mon.is_in_rows();
+            if is_in_rows && !mon.is_background_covered() {
+                push_popups_from_layer!(Layer::Bottom);
+                push_popups_from_layer!(Layer::Background);
+            }
+
+            for (ws, geo) in mon.workspaces_with_render_geo().filter(|_| !is_in_rows) {
                 let ns = Some(ws.id().get() as usize);
                 let xray_pos = XrayPos::new(geo.loc, zoom);
                 push_popups_from_layer!(Layer::Bottom, ns, xray_pos, process!(geo));
@@ -5202,7 +5221,17 @@ impl Niri {
 
             mon.render_workspaces(ctx.r(), focus_ring, &mut |elem| push(elem.into()));
 
-            for (ws, geo) in mon.workspaces_with_render_geo() {
+            // ashd: the backdrop comes over it.
+            if is_in_rows {
+                push(mon.rows_cover(state.backdrop_color).into());
+                if !mon.is_background_covered() {
+                    push_normal_from_layer!(Layer::Bottom);
+                    push_normal_from_layer!(Layer::Background);
+                    push(mon.active_workspace_ref().render_background().into());
+                }
+            }
+
+            for (ws, geo) in mon.workspaces_with_render_geo().filter(|_| !is_in_rows) {
                 // The render element namespace. This will be set to the workspace index for
                 // elements duplicated across workspaces (i.e. background and bottom layers) in
                 // order to have their non-xray framebuffer effects separated from each other.

@@ -215,7 +215,7 @@ mod tests {
     fn set_overview_highlight_ids() {
         let ids = |args: &[&str]| {
             let args = [&["set-overview-highlight"], args].concat();
-            let Action::SetOverviewHighlight { ids } = action(&args) else {
+            let Action::SetOverviewHighlight { ids, .. } = action(&args) else {
                 panic!()
             };
             ids
