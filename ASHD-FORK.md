@@ -2837,6 +2837,7 @@ There is one light at a time, whatever is open:
 | band of the switcher over the desktop | the choice in the band | dimmed, to the focused window |
 | overview in rows, also with the shell's search field | the aimed window | to it |
 | a search without a match | none | none |
+| overview in rows from an empty workspace, nothing aimed | none; its box is lit | none |
 | band over the overview in rows | the choice in the band | dimmed, to the aimed window |
 | a window is dragged | the dragged window | none |
 

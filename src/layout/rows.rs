@@ -396,6 +396,12 @@ impl<W: LayoutElement> Monitor<W> {
         shown
     }
 
+    /// Whether the box of the empty workspace that the user is on has the light.
+    #[cfg(test)]
+    pub fn is_box_lit(&self) -> bool {
+        self.rows.stand.is_some_and(|(_, is_lit)| is_lit)
+    }
+
     /// Whether a workspace has no cell: another empty one stands for it.
     fn is_left_out_of_rows(&self, ws: &Workspace<W>) -> bool {
         ws.is_hidden() || (!ws.has_windows() && self.rows.settled.place(ws.id()).is_none())
@@ -989,8 +995,9 @@ impl<W: LayoutElement> Layout<W> {
         }
 
         let aim = self.overview_aim_id();
-        // Where the user is if that is not at a window. It has the light if no window has it.
-        let is_lit = aim.is_none() && self.interactive_move.is_none();
+        // Where the user is if that is not at a window. It has the light if nothing else has it.
+        let is_elsewhere = self.interactive_move.is_some() || self.is_light_covered;
+        let is_lit = aim.is_none() && !is_elsewhere;
         let stand = self.active_monitor_ref().and_then(|mon| {
             let ws = mon.active_workspace_ref();
             (!ws.has_windows()).then_some((ws.id(), is_lit))

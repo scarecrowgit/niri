@@ -317,3 +317,23 @@ fn egl_together_the_aimed_window_has_an_edge_under_the_band() {
     open_band(&mut f, id);
     assert!(is_green(&mut f));
 }
+
+#[test]
+fn together_the_box_of_an_empty_workspace_gives_its_light_to_the_band() {
+    let (mut f, id, _) = set_up(ALL_ON);
+    f.niri().layout.switch_workspace_down();
+    f.niri().layout.toggle_overview();
+    settle(&mut f, id);
+    let is_box_lit = |f: &mut Fixture| f.niri().layout.monitors().next().unwrap().is_box_lit();
+    assert_eq!(light(&mut f).0, Light::Nowhere);
+    assert!(is_box_lit(&mut f));
+
+    open_band(&mut f, id);
+    assert_eq!(light(&mut f).0, Light::Band);
+    assert!(!is_box_lit(&mut f));
+
+    tap(&mut f, id, ESC);
+    settle(&mut f, id);
+    assert_eq!(light(&mut f).0, Light::Nowhere);
+    assert!(is_box_lit(&mut f));
+}
