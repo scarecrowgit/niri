@@ -101,6 +101,25 @@ impl RowsPicture {
     }
 }
 
+#[cfg(test)]
+impl<Id> super::Rows<Id> {
+    /// The damage counters of all lines.
+    pub fn line_commits(&self) -> Vec<smithay::backend::renderer::utils::CommitCounter> {
+        use smithay::backend::renderer::element::Element as _;
+        let lines = self.picture.lines.iter().map(|(loc, buffer)| {
+            let elem = SolidColorRenderElement::from_buffer(buffer, *loc, 1., Kind::Unspecified);
+            elem.current_commit()
+        });
+        lines.collect()
+    }
+
+    /// Everything that is written, by workspaces from the active one on.
+    pub fn captions(&self) -> Vec<Caption> {
+        let texts = self.picture.texts.iter();
+        texts.map(|text| text.caption.clone()).collect()
+    }
+}
+
 /// The four sides of a line of this width along the inside of `rect`, without what `covers` hide.
 fn outline(
     rect: Rectangle<f64, Logical>,
@@ -227,9 +246,10 @@ impl<W: LayoutElement> Monitor<W> {
                 continue;
             };
             // The frame, or the ring, is there instead. Not on one that covers the screen.
+            let has_light = !tile.options().layout.focus_frame.off || !tile.focus_ring().is_off();
             let is_lit = tile.takes_light(false) || (!self.overview_open && self.is_active(window));
             let color = match tile.sizing_mode() {
-                SizingMode::Normal if is_lit => continue,
+                SizingMode::Normal if is_lit && has_light => continue,
                 _ if is_lit => config.active_color,
                 _ => config.outline_color,
             };

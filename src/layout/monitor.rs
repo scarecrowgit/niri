@@ -1209,6 +1209,7 @@ impl<W: LayoutElement> Monitor<W> {
             None => (),
         }
         self.beam.advance_animations(); // ashd
+        self.rows.advance_animations(); // ashd
 
         for ws in &mut self.workspaces {
             ws.advance_animations();

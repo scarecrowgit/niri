@@ -305,8 +305,8 @@ mod tests {
         // What went to the side does not count after a step.
         assert_eq!(step(60., 99.), []);
         assert_eq!(step(0., 151.), [Down, Down]);
-        assert_eq!(step(0., -250.), [Up]);
-        assert_eq!(step(0., -100.), [Up, Up]);
+        assert_eq!(step(0., -140.), []);
+        assert_eq!(step(0., -120.), [Up, Up]);
         // As far as three steps at once.
         assert_eq!(AimSwipe::default().update((350., 0.).into()), [Right; 3]);
     }

@@ -9,6 +9,7 @@ use super::monitor::{InsertPosition, InsertWorkspace};
 use super::overview_ext::{COLUMN_PART, DIMMED_ALPHA, WS_PART};
 use super::*;
 
+mod in_rows;
 mod ring;
 mod row;
 

@@ -746,6 +746,9 @@ impl<W: LayoutElement> Layout<W> {
 
     /// Starts and finishes the zoom animations.
     pub(super) fn advance_overview_zoom(&mut self) {
+        for mon in self.monitors_mut() {
+            mon.watch_strips();
+        }
         self.refresh_overview_zoom();
 
         for mon in self.monitors_mut() {

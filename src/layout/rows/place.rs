@@ -322,19 +322,19 @@ mod tests {
         assert_eq!(scroll(last, 5000.), end);
         assert_eq!(scroll(112., end), 0.);
         let middle = placement.places[45].rect.loc.y;
-        assert_eq!(scroll(middle, middle - 200.), middle - 200.);
-        assert_eq!(scroll(middle, end), end.min(middle - 112.));
+        assert_eq!(scroll(middle, middle - 400.), middle - 400.);
+        assert_eq!(scroll(middle, end), end);
         // Nothing scrolls if everything fits.
         assert_eq!(scroll_to(&room(), 400., (112., 300.), 77.), 0.);
     }
 
     #[test]
     fn no_room_is_no_problem() {
-        let room = Room {
+        let nothing = Room {
             area: Rectangle::default(),
             ..room()
         };
-        let placement = place(&[strip(&[HALF]), Strip::Empty, SPARE], HEIGHT, 3, &room);
+        let placement = place(&[strip(&[HALF]), Strip::Empty, SPARE], HEIGHT, 3, &nothing);
         for place in &placement.places {
             assert!(place.rect.size.w > 0. && place.rect.size.h > 0.);
         }
@@ -368,7 +368,9 @@ mod tests {
         assert_eq!(next(0, Down), 1);
         assert_eq!(next(1, Up), 0);
         assert_eq!(next(1, Down), 5);
-        assert_eq!(next(2, Down), 5);
+        // The middle of this one is lower than its own.
+        assert_eq!(next(2, Down), 1);
+        assert_eq!(next(3, Down), 1);
         assert_eq!(next(4, Up), 1);
         // There is nothing there.
         assert_eq!(next(5, Down), 5);

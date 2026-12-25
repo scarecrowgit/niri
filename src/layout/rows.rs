@@ -20,6 +20,7 @@ use self::place::{
 };
 use super::beam::{BeamAnchor, Route};
 use super::canvas::AnimatedZoom;
+use super::scrolling::StripState;
 use super::monitor::{InsertWorkspace, Monitor, OverviewProgress, WorkspaceSwitch};
 use super::tile::Tile;
 use super::workspace::{Workspace, WorkspaceId};
@@ -46,11 +47,30 @@ pub struct Rows<Id> {
     scroll: f64,
     /// Whether captions have icons.
     icons: bool,
+    /// The strips as they were drawn last.
+    strips: Vec<StripMemory>,
     /// The aimed window, if it is on this monitor.
     pub(super) aim: Option<Id>,
     /// The empty workspace under the pointer.
     hovered: Option<WorkspaceId>,
     picture: RowsPicture,
+}
+
+/// What a strip was like, to see it change.
+#[derive(Debug)]
+struct StripMemory {
+    id: WorkspaceId,
+    state: StripState,
+    /// How far to the right of its place it is drawn after its start has jumped, in workspace
+    /// pixels. Goes to 0.
+    shift: Option<Animation>,
+}
+
+impl StripMemory {
+    fn shift(&self) -> f64 {
+        let shift = self.shift.as_ref().filter(|anim| !anim.is_done());
+        shift.map_or(0., Animation::value)
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -66,6 +86,7 @@ impl<Id> Default for Rows<Id> {
             from: None,
             scroll: 0.,
             icons: false,
+            strips: Vec::new(),
             aim: None,
             hovered: None,
             picture: RowsPicture::default(),
@@ -143,7 +164,22 @@ impl<Id> Rows<Id> {
     }
 
     fn is_moving(&self) -> bool {
-        self.from.as_ref().is_some_and(|(_, anim)| !anim.is_done())
+        let is_moving = |anim: &Animation| !anim.is_done();
+        self.from.as_ref().is_some_and(|(_, anim)| is_moving(anim))
+            || self.strips.iter().filter_map(|strip| strip.shift.as_ref()).any(is_moving)
+    }
+
+    /// Drops the animations that are done.
+    pub(super) fn advance_animations(&mut self) {
+        self.from.take_if(|(_, anim)| anim.is_done());
+        for strip in &mut self.strips {
+            strip.shift.take_if(|anim| anim.is_done());
+        }
+    }
+
+    fn strip_shift(&self, id: WorkspaceId) -> f64 {
+        let strip = self.strips.iter().find(|strip| strip.id == id);
+        strip.map_or(0., StripMemory::shift)
     }
 }
 
@@ -401,6 +437,9 @@ impl<W: LayoutElement> Monitor<W> {
         self.rows.icons = icons;
         self.rows.scroll = scroll;
         self.overview_target_zoom = AnimatedZoom::settled(zoom);
+        if self.overview_progress.is_none() {
+            self.rows.picture.set_query(None);
+        }
 
         if self.overview_progress.is_none() || self.rows.settled.places.is_empty() {
             self.rows.settled = settled;
@@ -412,6 +451,47 @@ impl<W: LayoutElement> Monitor<W> {
             self.rows.settled = settled;
             self.overview_needs_redraw = true;
         }
+    }
+
+    /// Sees whether the start of a strip has jumped, and lets it go there smoothly. To be called
+    /// after every change before anything is drawn.
+    pub(super) fn watch_strips(&mut self) {
+        if !self.is_in_rows() {
+            self.rows.strips.clear();
+            return;
+        }
+
+        let config = self.options.animations.window_movement.0;
+        let mut before = std::mem::take(&mut self.rows.strips);
+        for ws in self.workspaces.iter().filter(|ws| !ws.is_hidden()) {
+            let state = ws.scrolling().rows_strip_state();
+            let old = before.iter().position(|strip| strip.id == ws.id());
+            let mut strip = match old {
+                Some(idx) => before.swap_remove(idx),
+                None => StripMemory {
+                    id: ws.id(),
+                    state: state.clone(),
+                    shift: None,
+                },
+            };
+            let jump = match ws.is_canvas() {
+                true => 0.,
+                false => state.jump_since(&strip.state),
+            };
+            if jump.abs() > 0.5 {
+                let from = strip.shift() + jump;
+                strip.shift = Some(Animation::new(self.clock.clone(), from, 0., 0., config));
+                self.overview_needs_redraw = true;
+            }
+            strip.state = state;
+            self.rows.strips.push(strip);
+        }
+    }
+
+    /// The start of the part of a workspace that is in its cell, as it is drawn now.
+    fn rows_origin(&self, ws: &Workspace<W>) -> Point<f64, Logical> {
+        let shift = self.rows.strip_shift(ws.id());
+        ws.rows_extent().origin - Point::from((shift, 0.))
     }
 
     /// Whether a workspace has come or gone since the last [`Self::refresh_rows`].
@@ -473,7 +553,7 @@ impl<W: LayoutElement> Monitor<W> {
                 let desktop = Point::from((0., first + f64::from(visual_idx) * desktop_height));
                 // Windows are rounded to pixels before and after scaling. This is where the first
                 // one is exactly in its place then.
-                let origin = ws.rows_extent().origin;
+                let origin = self.rows_origin(ws);
                 let origin = origin.to_physical_precise_round::<f64, f64>(scale);
                 let origin = Point::<f64, Physical>::from((
                     (origin.x * now.zoom).round(),
@@ -510,7 +590,7 @@ impl<W: LayoutElement> Monitor<W> {
                 mix(extent.size.w, place.w, share),
                 mix(extent.size.h, place.h, share),
             ));
-            let rect = Rectangle::new(loc + extent.origin.upscale(zoom), size);
+            let rect = Rectangle::new(loc + self.rows_origin(ws).upscale(zoom), size);
             let cell = Cell { ws_idx, loc, rect };
             if ws_idx == self.active_workspace_idx {
                 cells.insert(0, cell);
@@ -538,6 +618,7 @@ impl<W: LayoutElement> Monitor<W> {
         pos: Point<f64, Logical>,
     ) -> Point<f64, Logical> {
         // The window has just come there: this starts the way of everything to its new place.
+        self.watch_strips();
         self.refresh_rows();
         let loc = self.rows_render_locs().get(ws_idx).copied();
         (pos - loc.unwrap_or_default()).downscale(self.overview_zoom())

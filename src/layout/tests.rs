@@ -25,7 +25,6 @@ mod fullscreen;
 mod fullscreen_ws; // ashd
 mod mode_switch; // ashd
 mod overview; // ashd
-mod rows; // ashd
 mod scratch; // ashd
 mod work_area; // ashd
 mod ws_by_index; // ashd
@@ -172,6 +171,11 @@ impl TestWindow {
 
 impl LayoutElement for TestWindow {
     type Id = usize;
+
+    // ashd
+    fn title_bar_text(&self) -> (Option<String>, Option<String>) {
+        (Some(format!("Window {}", self.0.id)), None)
+    }
 
     fn id(&self) -> &Self::Id {
         &self.0.id

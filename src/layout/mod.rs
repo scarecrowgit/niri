@@ -4641,6 +4641,12 @@ impl<W: LayoutElement> Layout<W> {
                     }
                 }
 
+                // ashd: in rows everything makes room for it, from here on.
+                if mon.is_in_rows() {
+                    mon.watch_strips();
+                    mon.refresh_rows();
+                }
+
                 // needed because empty_workspace_above_first could have modified the idx
                 let (tile, tile_offset, ws_geo, canvas_zoom) = mon
                     .workspaces_with_render_geo_mut(false)

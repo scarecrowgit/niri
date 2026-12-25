@@ -34,6 +34,7 @@ use crate::window::ResolvedWindowRules;
 // ashd: strip arrangement snapshot/restore for canvas mode.
 mod beam_ext; // ashd
 mod rows_ext; // ashd
+pub use rows_ext::StripState; // ashd
 mod strip_snapshot;
 pub use strip_snapshot::{SavedColumn, StripArrangement};
 
