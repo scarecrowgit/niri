@@ -4732,6 +4732,11 @@ impl State {
 
     fn on_gesture_swipe_end<I: InputBackend>(&mut self, event: I::GestureSwipeEndEvent) {
         let deciding = self.niri.gesture_swipe_3f_cumulative.take().is_some();
+        // ashd: so that a report about a gesture can be read from the log.
+        if deciding && self.niri.layout.is_overview_open() {
+            let fingers = self.niri.gesture_swipe_fingers;
+            debug!("touchpad swipe: {fingers} fingers in the overview, too short to decide");
+        }
         let began = std::mem::take(&mut self.niri.gesture_swipe_fingers) != 0;
         self.niri.overview_aim_swipe = None; // ashd
         self.niri.gesture_swipe_swallow = false;
@@ -4800,6 +4805,12 @@ impl State {
 
         if self.update_pointer_contents() {
             pointer.frame(self);
+        }
+
+        // ashd: so that a report about a gesture can be read from the log.
+        if self.niri.layout.is_overview_open() {
+            let fingers = event.fingers();
+            debug!("touchpad pinch: {fingers} fingers in the overview, decided to do nothing");
         }
 
         // ashd: Mod + pinch over a window resizes it; a pinch over the empty canvas plane zooms

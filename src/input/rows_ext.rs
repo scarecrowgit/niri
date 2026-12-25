@@ -271,7 +271,10 @@ impl State {
             self.niri.overview_aim_swipe = None;
             return true;
         }
-        let swipe = self.niri.overview_aim_swipe.get_or_insert_default();
+        let swipe = self.niri.overview_aim_swipe.get_or_insert_with(|| {
+            debug!("touchpad scroll: 2 fingers in the overview, decided to move the aim");
+            AimSwipe::default()
+        });
         let steps = swipe.update(amount);
         self.move_aim(steps);
         true

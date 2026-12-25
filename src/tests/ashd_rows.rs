@@ -18,7 +18,7 @@ use wayland_client::protocol::wl_surface::WlSurface;
 
 use super::client::{ClientId, LayerConfigureProps};
 use super::*;
-use crate::niri::State;
+use crate::niri::{KeyboardFocus, State};
 use crate::render_helpers::{render_to_vec, RenderCtx, RenderTarget};
 use crate::tests::test_input_backend::{
     TestGestureEvent, TestInputBackend, TestKeyboardKeyEvent, TestTouchEvent,
@@ -504,6 +504,212 @@ fn panels_over_the_rows_keep_their_input() {
     click(&mut f, id, LEFT);
     click(&mut f, id, RIGHT);
     assert!(is_open(&mut f));
+}
+
+/// How the shell's search surface covers the overview: it is as large as the screen, over
+/// everything, and has the keyboard.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Search {
+    /// It is not there.
+    None,
+    /// It takes input only where its field is.
+    Field,
+    /// It takes input everywhere, as before its first frame is complete.
+    Everywhere,
+}
+
+/// [`set_up`] on an output with this scale, under the search surface.
+fn set_up_with_search(config: &str, scale: f64, search: Search) -> (Fixture, ClientId, [u64; 3]) {
+    let config = format!("{config}\noutput \"headless-1\" {{ scale {scale}; }}");
+    let (mut f, id, windows) = set_up(&config);
+    let output = f.niri_output(1);
+    assert_eq!(output.current_scale().fractional_scale(), scale);
+    let size = screen(&mut f);
+    if search != Search::None {
+        let layer = f
+            .client(id)
+            .create_layer(None, Layer::Overlay, "ashd-overlay-modal");
+        let surface = layer.surface.clone();
+        layer.set_configure_props(LayerConfigureProps {
+            anchor: Some(Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right),
+            size: Some((0, 0)),
+            exclusive_zone: Some(-1),
+            kb_interactivity: Some(KeyboardInteractivity::Exclusive),
+            ..Default::default()
+        });
+        layer.commit();
+        f.roundtrip(id);
+        if search == Search::Field {
+            let region = (96, 32, size.w as i32 - 128, 52);
+            f.client(id).state.set_input_region(&surface, region);
+        }
+        let layer = f.client(id).layer(&surface);
+        layer.attach_new_buffer();
+        layer.set_size(size.w as u16, size.h as u16);
+        layer.ack_last_and_commit();
+        f.double_roundtrip(id);
+        assert!(matches!(
+            f.niri().keyboard_focus,
+            KeyboardFocus::LayerShell { .. }
+        ));
+    }
+    (f, id, windows)
+}
+
+fn screen(f: &mut Fixture) -> Size<f64, Logical> {
+    crate::utils::output_size(&f.niri_output(1))
+}
+
+/// Moves the pointer on an output of any scale.
+fn point_at(f: &mut Fixture, id: ClientId, pos: Point<f64, Logical>) {
+    let size = screen(f);
+    let pointer = f.client(id).state.virtual_pointer();
+    pointer.motion_absolute(0, pos.x as u32, pos.y as u32, size.w as u32, size.h as u32);
+    pointer.frame();
+    f.double_roundtrip(id);
+}
+
+/// How far the overview is open.
+fn progress(f: &mut Fixture) -> f64 {
+    f.niri().layout.advance_animations();
+    let output = f.niri_output(1);
+    let mon = f.niri().layout.monitor_for_output(&output).unwrap();
+    mon.overview_progress_value().unwrap_or(0.)
+}
+
+/// Moves so many fingers over the touchpad by `delta` in ten steps. Returns the progress after
+/// each.
+fn touchpad(f: &mut Fixture, fingers: u32, delta: (f64, f64)) -> Vec<f64> {
+    let gesture = |step: u32, (dx, dy): (f64, f64)| TestGestureEvent {
+        time: InputTime::from_micros(u64::from(step) * 16_000),
+        fingers,
+        dx,
+        dy,
+        scale: 1.,
+        cancelled: false,
+    };
+    type Event = InputEvent<TestInputBackend>;
+    let event = gesture(0, (0., 0.));
+    f.niri_state()
+        .process_input_event(Event::GestureSwipeBegin { event });
+    let mut on_the_way = vec![];
+    for step in 1..=10 {
+        let event = gesture(step, (delta.0 / 10., delta.1 / 10.));
+        f.niri_state()
+            .process_input_event(Event::GestureSwipeUpdate { event });
+        on_the_way.push(progress(f));
+    }
+    let event = gesture(11, (0., 0.));
+    f.niri_state()
+        .process_input_event(Event::GestureSwipeEnd { event });
+    on_the_way
+}
+
+const SEARCHES: [Search; 3] = [Search::None, Search::Field, Search::Everywhere];
+
+/// How many fingers libinput may see of the four of a hand.
+const HAND: [u32; 2] = [4, 3];
+
+#[test]
+fn a_hand_on_the_touchpad_closes_the_rows() {
+    for (scale, search) in [1., 1.5].into_iter().flat_map(|s| SEARCHES.map(|x| (s, x))) {
+        let (mut f, id, [first, _, third]) = set_up_with_search(ROWS, scale, search);
+        let size = screen(&mut f);
+        let places = [
+            center(&mut f, third),
+            // The backdrop, and the search field.
+            Point::from((20., size.h - 10.)),
+            Point::from((size.w / 2., 50.)),
+        ];
+        for (pad, place) in HAND
+            .into_iter()
+            .flat_map(|pad| places.map(|place| (pad, place)))
+        {
+            let case = format!("{scale} {search:?} {pad:?} {place:?}");
+            point_at(&mut f, id, place);
+            assert_eq!(progress(&mut f), 1., "{case}");
+
+            // It follows the fingers, a little to the side too.
+            let way = touchpad(&mut f, pad, (20., 200.));
+            assert!(way.windows(2).all(|x| x[1] <= x[0]), "{case}: {way:?}");
+            assert!(
+                (way[9] - (1. - 200. / 300.)).abs() < 1e-6,
+                "{case}: {way:?}"
+            );
+            assert!(!is_open(&mut f), "{case}");
+            settle(&mut f, id);
+            assert_eq!(progress(&mut f), 0., "{case}");
+            assert_eq!(focus(&mut f), Some(first), "{case}");
+
+            f.niri().layout.open_overview();
+            settle(&mut f, id);
+        }
+
+        // Up there is nothing to do.
+        for pad in HAND {
+            touchpad(&mut f, pad, (0., -200.));
+            settle(&mut f, id);
+            assert_eq!((is_open(&mut f), progress(&mut f)), (true, 1.));
+        }
+    }
+}
+
+#[test]
+fn a_hand_on_the_touchpad_opens_the_rows() {
+    // Over a window, where three fingers are not enough.
+    for scale in [1., 1.5] {
+        let (mut f, id, _) = set_up_with_search(ROWS, scale, Search::None);
+        f.niri().layout.close_overview();
+        settle(&mut f, id);
+        let size = screen(&mut f);
+        point_at(&mut f, id, Point::from((size.w / 2., size.h / 2.)));
+        let way = touchpad(&mut f, 4, (-20., -200.));
+        assert!((way[9] - 200. / 300.).abs() < 1e-6, "{scale} {way:?}");
+        assert!(is_open(&mut f), "{scale}");
+        settle(&mut f, id);
+        for pad in HAND {
+            f.niri().layout.close_overview();
+            settle(&mut f, id);
+            touchpad(&mut f, pad, (0., -200.));
+            assert_eq!(is_open(&mut f), pad == 4, "{scale} {pad}");
+            settle(&mut f, id);
+        }
+    }
+}
+
+#[test]
+fn fingers_choose_a_window_under_the_search_surface() {
+    for (scale, search) in [1., 1.5].into_iter().flat_map(|s| SEARCHES.map(|x| (s, x))) {
+        let (mut f, id, [first, second, third]) = set_up_with_search(ROWS, scale, search);
+        let case = format!("{scale} {search:?}");
+        let size = screen(&mut f);
+        point_at(&mut f, id, Point::from((20., size.h - 10.)));
+        // Three to the side; the first bit of the way decides.
+        touchpad(&mut f, 3, (150., 0.));
+        assert_eq!(aim(&mut f), Some(second), "{case}");
+        touchpad(&mut f, 3, (150., 10.));
+        assert_eq!(aim(&mut f), Some(third), "{case}");
+        touchpad(&mut f, 3, (-150., 0.));
+        assert_eq!(aim(&mut f), Some(second), "{case}");
+        // Four to the side do nothing.
+        touchpad(&mut f, 4, (150., 0.));
+        assert_eq!(aim(&mut f), Some(second), "{case}");
+        assert_eq!((is_open(&mut f), progress(&mut f)), (true, 1.), "{case}");
+
+        // Two fingers scroll what is under the pointer: a surface that takes all input gets it.
+        let pointer = f.client(id).state.virtual_pointer();
+        pointer.axis_source(wl_pointer::AxisSource::Finger);
+        pointer.axis(0, wl_pointer::Axis::HorizontalScroll, -120.);
+        pointer.frame();
+        f.double_roundtrip(id);
+        axis(&mut f, id, wl_pointer::AxisSource::Finger, 0., 0);
+        let expected = match search {
+            Search::Everywhere => second,
+            _ => first,
+        };
+        assert_eq!(aim(&mut f), Some(expected), "{case}");
+        assert_eq!(focus(&mut f), Some(first), "{case}");
+    }
 }
 
 struct Picture(Vec<u8>);
