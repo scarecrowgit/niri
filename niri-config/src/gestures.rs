@@ -9,6 +9,8 @@ pub struct Gestures {
     /// ashd: hot corners do nothing while a surface of the overlay layer has the keyboard for
     /// itself.
     pub hot_corners_off_under_overlay: bool,
+    /// ashd: hot corners work over a fullscreen window too.
+    pub hot_corners_over_fullscreen: bool,
 }
 
 #[derive(knuffel::Decode, Debug, Default, Clone, Copy, PartialEq)]
@@ -21,6 +23,8 @@ pub struct GesturesPart {
     pub hot_corners: Option<HotCorners>,
     #[knuffel(child)]
     pub hot_corners_off_under_overlay: Option<Flag>,
+    #[knuffel(child)]
+    pub hot_corners_over_fullscreen: Option<Flag>,
 }
 
 impl MergeWith<GesturesPart> for Gestures {
@@ -30,6 +34,7 @@ impl MergeWith<GesturesPart> for Gestures {
             dnd_edge_view_scroll,
             dnd_edge_workspace_switch,
             hot_corners_off_under_overlay,
+            hot_corners_over_fullscreen,
         );
         merge_clone!((self, part), hot_corners);
     }
@@ -140,5 +145,13 @@ mod tests {
             ..Default::default()
         });
         assert!(!on.hot_corners_off_under_overlay);
+    }
+
+    #[test]
+    fn hot_corners_over_fullscreen_is_a_flag() {
+        let parse = |text: &str| Config::parse_mem(text).unwrap().gestures;
+        assert!(!parse("gestures {}").hot_corners_over_fullscreen);
+        let on = parse("gestures { hot-corners-over-fullscreen; }");
+        assert!(on.hot_corners_over_fullscreen && !on.hot_corners_off_under_overlay);
     }
 }

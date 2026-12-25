@@ -1,16 +1,41 @@
-//! ashd: hot corners that do nothing under an overlay of the shell
-//! (`gestures { hot-corners-off-under-overlay; }`).
+//! ashd: where hot corners work: not under an overlay of the shell
+//! (`gestures { hot-corners-off-under-overlay; }`), but over a fullscreen window
+//! (`gestures { hot-corners-over-fullscreen; }`).
 //!
 //! A hot corner takes the pointer away from everything, also from a surface over the whole screen
 //! with a screen capture in it: the pointer that drags a region out to the corner opens the
 //! overview instead, and the capture is lost.
 
 use smithay::desktop::LayerSurface;
+use smithay::output::Output;
+use smithay::utils::{Logical, Point};
+use smithay::wayland::pointer_constraints::with_pointer_constraint;
 use smithay::wayland::shell::wlr_layer::{KeyboardInteractivity, Layer};
 
 use crate::niri::{KeyboardFocus, Niri};
 
 impl Niri {
+    /// Whether this is in a hot corner that works over a fullscreen window.
+    pub fn is_inside_fullscreen_hot_corner(
+        &self,
+        output: &Output,
+        pos: Point<f64, Logical>,
+    ) -> bool {
+        let is_on = self.config.borrow().gestures.hot_corners_over_fullscreen;
+        is_on && self.is_inside_hot_corner(output, pos)
+    }
+
+    /// Whether the client under the pointer has locked or confined it, as games do.
+    pub fn is_pointer_constrained(&self) -> bool {
+        let Some((surface, _)) = &self.pointer_contents.surface else {
+            return false;
+        };
+        let pointer = self.seat.get_pointer().unwrap();
+        with_pointer_constraint(surface, &pointer, |constraint| {
+            constraint.is_some_and(|constraint| constraint.is_active())
+        })
+    }
+
     /// Whether the hot corner that the pointer is in does nothing now. `under` is the surface of
     /// the overlay layer there.
     ///

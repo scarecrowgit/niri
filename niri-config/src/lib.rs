@@ -2536,6 +2536,7 @@ mod tests {
                     bottom_right: false,
                 },
                 hot_corners_off_under_overlay: false,
+                hot_corners_over_fullscreen: false,
             },
             overview: Overview {
                 zoom: 0.5,

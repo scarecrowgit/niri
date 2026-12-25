@@ -12,6 +12,9 @@ use calloop_wayland_source::WaylandSource;
 use single_pixel_buffer::v1::client::wp_single_pixel_buffer_manager_v1::WpSinglePixelBufferManagerV1;
 use smithay::reexports::wayland_protocols::wp::keyboard_shortcuts_inhibit::zv1::client::zwp_keyboard_shortcuts_inhibit_manager_v1::ZwpKeyboardShortcutsInhibitManagerV1;
 use smithay::reexports::wayland_protocols::wp::keyboard_shortcuts_inhibit::zv1::client::zwp_keyboard_shortcuts_inhibitor_v1::{self, ZwpKeyboardShortcutsInhibitorV1};
+use smithay::reexports::wayland_protocols::wp::pointer_constraints::zv1::client::zwp_confined_pointer_v1::ZwpConfinedPointerV1;
+use smithay::reexports::wayland_protocols::wp::pointer_constraints::zv1::client::zwp_locked_pointer_v1::ZwpLockedPointerV1;
+use smithay::reexports::wayland_protocols::wp::pointer_constraints::zv1::client::zwp_pointer_constraints_v1::{Lifetime, ZwpPointerConstraintsV1};
 use smithay::reexports::wayland_protocols::wp::single_pixel_buffer;
 use smithay::reexports::wayland_protocols::wp::viewporter::client::wp_viewport::WpViewport;
 use smithay::reexports::wayland_protocols::xdg::activation::v1::client::xdg_activation_token_v1::{self, XdgActivationTokenV1};
@@ -71,6 +74,10 @@ pub struct State {
     pub spbm: Option<WpSinglePixelBufferManagerV1>,
     pub viewporter: Option<WpViewporter>,
     pub ksim: Option<ZwpKeyboardShortcutsInhibitManagerV1>,
+    // ashd: pointer constraints, and the ones there are.
+    pub pointer_constraints: Option<ZwpPointerConstraintsV1>,
+    pub locked_pointer: Option<ZwpLockedPointerV1>,
+    pub confined_pointer: Option<ZwpConfinedPointerV1>,
     // ashd: xdg-activation, the serial of the last keyboard / pointer event, and the tokens the
     // compositor handed out (in order).
     pub activation: Option<XdgActivationV1>,
@@ -310,6 +317,9 @@ impl Client {
             spbm: None,
             viewporter: None,
             ksim: None,
+            pointer_constraints: None,
+            locked_pointer: None,
+            confined_pointer: None,
             activation: None,
             last_serial: 0,
             activation_tokens: Vec::new(),
@@ -500,6 +510,31 @@ impl State {
     pub fn take_pointer_events(&mut self, surface: &WlSurface) -> Vec<PointerEvent> {
         let surface = self.surfaces.get_mut(surface).unwrap();
         std::mem::take(&mut surface.pointer_events_received)
+    }
+
+    /// ashd: locks the pointer over this surface, or confines it to it.
+    pub fn constrain_pointer(&mut self, surface: &WlSurface, lock: bool) {
+        let constraints = self.pointer_constraints.as_ref().unwrap();
+        let mut pointers = self.seats.values().filter_map(|seat| seat.pointer.as_ref());
+        let pointer = &pointers.next().unwrap().proxy;
+        let (qh, lifetime) = (&self.qh, Lifetime::Persistent);
+        if lock {
+            let locked = constraints.lock_pointer(surface, pointer, None, lifetime, qh, ());
+            self.locked_pointer = Some(locked);
+        } else {
+            let confined = constraints.confine_pointer(surface, pointer, None, lifetime, qh, ());
+            self.confined_pointer = Some(confined);
+        }
+    }
+
+    /// ashd: ends what [`Self::constrain_pointer`] has started.
+    pub fn release_pointer(&mut self) {
+        if let Some(locked) = self.locked_pointer.take() {
+            locked.destroy();
+        }
+        if let Some(confined) = self.confined_pointer.take() {
+            confined.destroy();
+        }
     }
 
     pub fn inhibit_shortcuts(&self, surface: &WlSurface) -> ZwpKeyboardShortcutsInhibitorV1 {
@@ -779,6 +814,9 @@ impl Dispatch<WlRegistry, ()> for State {
                         ZwpKeyboardShortcutsInhibitManagerV1::interface().version,
                     );
                     state.ksim = Some(registry.bind(name, version, qh, ()));
+                } else if interface == ZwpPointerConstraintsV1::interface().name {
+                    let version = min(version, ZwpPointerConstraintsV1::interface().version);
+                    state.pointer_constraints = Some(registry.bind(name, version, qh, ()));
                 } else if interface == XdgActivationV1::interface().name {
                     let version = min(version, XdgActivationV1::interface().version);
                     state.activation = Some(registry.bind(name, version, qh, ()));
@@ -1116,6 +1154,9 @@ impl Dispatch<ZwlrLayerShellV1, ()> for State {
 wayland_client::delegate_noop!(State: ZwlrVirtualPointerManagerV1);
 wayland_client::delegate_noop!(State: ZwlrVirtualPointerV1);
 wayland_client::delegate_noop!(State: WlRegion); // ashd
+wayland_client::delegate_noop!(State: ZwpPointerConstraintsV1); // ashd
+wayland_client::delegate_noop!(State: ignore ZwpLockedPointerV1); // ashd
+wayland_client::delegate_noop!(State: ignore ZwpConfinedPointerV1); // ashd
 
 impl Dispatch<WlSurface, ()> for State {
     fn event(

@@ -14,8 +14,14 @@ use crate::tests::client::{ClientId, LayerConfigureProps};
 const ON: &str = "hot-corners-off-under-overlay";
 const SCREEN: (u16, u16) = (1920, 1080);
 
+const FULLSCREEN: &str = "hot-corners-over-fullscreen";
+
 fn set_up(option: &str) -> (Fixture, ClientId) {
-    let config = format!("animations {{ off; }}\ngestures {{ {option}; }}");
+    set_up_with(option, "")
+}
+
+fn set_up_with(option: &str, extra: &str) -> (Fixture, ClientId) {
+    let config = format!("animations {{ off; }}\ngestures {{ {option}; }}\n{extra}");
     let mut f = Fixture::with_config(Config::parse_mem(&config).unwrap());
     f.add_output(1, SCREEN);
     let id = f.add_client();
@@ -170,4 +176,124 @@ fn a_search_field_over_the_overview_does_not_hold_the_hot_corner() {
     assert!(toggles(&mut f, id) && is_open(&mut f));
     open_capture(&mut f, id);
     assert!(!toggles(&mut f, id));
+}
+
+/// A fullscreen window with the focus, and the pointer over it.
+fn open_fullscreen(f: &mut Fixture, id: ClientId) -> WlSurface {
+    let window = f.client(id).create_window();
+    let surface = window.surface.clone();
+    window.set_fullscreen(None);
+    window.commit();
+    f.roundtrip(id);
+    let window = f.client(id).window(&surface);
+    window.attach_new_buffer();
+    window.set_size(SCREEN.0, SCREEN.1);
+    window.ack_last_and_commit();
+    f.double_roundtrip(id);
+    f.niri_complete_animations();
+    f.double_roundtrip(id);
+
+    let output = f.niri_output(1);
+    let mon = f.niri().layout.monitor_for_output(&output).unwrap();
+    assert!(mon.render_above_top_layer());
+    move_pointer(f, id, 900, 500);
+    surface
+}
+
+#[test]
+fn a_hot_corner_works_over_a_fullscreen_window_with_the_option() {
+    for (option, works) in [(FULLSCREEN, true), ("hot-corners {}", false), (ON, false)] {
+        let (mut f, id) = set_up(option);
+        open_fullscreen(&mut f, id);
+        assert_eq!(toggles(&mut f, id), works, "{option}");
+        if works {
+            // Staying there does nothing, coming again closes it, and staying nothing again.
+            move_pointer(&mut f, id, 0, 0);
+            assert!(is_open(&mut f));
+            assert!(toggles(&mut f, id) && !is_open(&mut f));
+            f.niri_complete_animations();
+            move_pointer(&mut f, id, 0, 0);
+            assert!(!is_open(&mut f));
+        }
+    }
+}
+
+#[test]
+fn a_hot_corner_leaves_a_constrained_pointer_alone() {
+    for lock in [false, true] {
+        let (mut f, id) = set_up(FULLSCREEN);
+        let surface = open_fullscreen(&mut f, id);
+        f.client(id).state.constrain_pointer(&surface, lock);
+        f.double_roundtrip(id);
+        assert!(f.niri().is_pointer_constrained());
+        assert!(!toggles(&mut f, id));
+
+        f.client(id).state.release_pointer();
+        f.double_roundtrip(id);
+        assert!(!f.niri().is_pointer_constrained());
+        // Not from where it is, but the next time.
+        move_pointer(&mut f, id, 0, 0);
+        assert!(!is_open(&mut f));
+        assert!(toggles(&mut f, id));
+    }
+}
+
+#[test]
+fn a_capture_holds_the_hot_corner_over_a_fullscreen_window() {
+    // One that covers the screen, and one that has only the keyboard there.
+    for size in [SCREEN, (400, 60)] {
+        let (mut f, id) = set_up(&format!("{ON}; {FULLSCREEN}"));
+        open_fullscreen(&mut f, id);
+        let keyboard = KeyboardInteractivity::Exclusive;
+        let surface = open_layer(&mut f, id, Layer::Overlay, keyboard, size);
+        assert!(!toggles(&mut f, id), "{size:?}");
+        close(&mut f, id, &surface);
+        move_pointer(&mut f, id, 0, 0);
+        assert!(!is_open(&mut f));
+        assert!(toggles(&mut f, id));
+    }
+}
+
+/// The panels at the edges have come out or gone.
+fn settle_edges(f: &mut Fixture) {
+    let niri = f.niri();
+    niri.clock.set_complete_instantly(true);
+    niri.update_edge_reveal_placements(None);
+    niri.clock.set_complete_instantly(false);
+}
+
+#[test]
+fn a_hot_corner_and_the_edge_reveal_leave_each_other_alone() {
+    let edges = "edge-reveal { on; dwell-ms 0; hide-delay-ms 0; }";
+    let (mut f, id) = set_up_with(FULLSCREEN, edges);
+    let layer = f.client(id).create_layer(None, Layer::Top, "ashd-rail");
+    let rail = layer.surface.clone();
+    layer.set_configure_props(LayerConfigureProps {
+        anchor: Some(Anchor::Left | Anchor::Top | Anchor::Bottom),
+        size: Some((64, 0)),
+        exclusive_zone: Some(64),
+        ..Default::default()
+    });
+    layer.commit();
+    f.roundtrip(id);
+    let layer = f.client(id).layer(&rail);
+    layer.attach_new_buffer();
+    layer.set_size(64, SCREEN.1);
+    layer.ack_last_and_commit();
+    f.double_roundtrip(id);
+    open_fullscreen(&mut f, id);
+
+    // Along the edge the rail comes out, and has the pointer up to the corner.
+    move_pointer(&mut f, id, 0, 500);
+    settle_edges(&mut f);
+    move_pointer(&mut f, id, 30, 500);
+    assert!(f.niri().pointer_contents.layer.is_some());
+    move_pointer(&mut f, id, 0, 0);
+    assert!(f.niri().pointer_contents.layer.is_some());
+    assert!(!is_open(&mut f));
+
+    // Straight to the corner it is the overview.
+    move_pointer(&mut f, id, 900, 500);
+    settle_edges(&mut f);
+    assert!(toggles(&mut f, id) && is_open(&mut f));
 }
