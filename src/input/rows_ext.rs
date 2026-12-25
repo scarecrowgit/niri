@@ -220,9 +220,12 @@ impl State {
     }
 
     /// Closes the overview after a click beside all windows and workspaces. Returns whether that
-    /// is what it was.
+    /// is what it was. In a hot corner it is not: the overview has just opened there.
     pub(super) fn click_rows_backdrop(&mut self, button: Option<MouseButton>) -> bool {
-        let is_click = button == Some(MouseButton::Left) && self.is_pointer_over_rows();
+        let pos = self.niri.seat.get_pointer().unwrap().current_location();
+        let is_click = button == Some(MouseButton::Left)
+            && self.is_pointer_over_rows()
+            && !self.niri.contents_under(pos).hot_corner;
         if is_click {
             self.niri.layout.close_overview();
             // FIXME: granular.

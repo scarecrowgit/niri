@@ -2765,6 +2765,7 @@ with the focus. That is the *aim*:
 | click, tap on a window | goes there | the same |
 | click, tap on an empty workspace | goes there | the same |
 | click on the backdrop | closes | nothing |
+| click in a hot corner that is on | nothing: the corner has just opened the overview | nothing |
 | wheel, touchpad with two fingers, or three to the side | moves the aim in steps | workspace, strip |
 | touchpad with three fingers up, down | the same as four | workspace |
 | left button and drag, long press and drag | moves the window | the same |
