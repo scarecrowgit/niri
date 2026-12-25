@@ -1410,6 +1410,31 @@ and slide offsets) and `src/tests/ashd_edge_reveal.rs` (client level: edge push 
 pointer, clicking keeps it, leaving hides it; a held button blocks it; an edge's own dwell;
 namespace filter; not covered is untouched; off by default).
 
+## Hot corners under an overlay
+
+```kdl
+gestures {
+    hot-corners-off-under-overlay   // off by default
+}
+```
+
+A hot corner takes the pointer from everything, also from an overlay of the shell. A screen capture of the
+shell is such an overlay: the pointer that went to the corner opened the overview, and the capture was lost.
+With this option hot corners do nothing while a surface of the **overlay** layer has **exclusive** keyboard
+interactivity and the keyboard, on any output. The pointer goes to what is there then.
+
+- It holds for every such surface: a launcher or a dialog of the shell too.
+- In the open overview the surface must also take the pointer in the corner. A search field over the overview does
+  not, so the corner closes the overview as before; a capture of the overview does.
+- The corner works again as soon as the surface is gone. A pointer that is still in it has to leave it and come back.
+- **A held button** is no part of the option. Upstream keeps a button that was pressed on a surface from opening
+  the overview; a window or a drag and drop may open it on purpose. But the first motion in the corner after the
+  release does open it: under an overlay the option holds that off as well.
+- It is not in `hot-corners`, because outputs can have a block of that of their own.
+
+Files: `src/input/hot_corner_ext.rs`; `contents_under` in `src/niri.rs` and the two pointer motions in
+`src/input/mod.rs` ask it. Tests: `src/tests/ashd_hot_corner.rs`.
+
 ## Smooth fullscreen transitions
 
 Why leaving fullscreen was abrupt (checked with bursts in the nested session at `slowdown 8`):

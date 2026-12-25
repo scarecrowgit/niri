@@ -666,6 +666,8 @@ pub struct PointContents {
     pub layer: Option<LayerSurface>,
     // Point is over a hot corner.
     pub hot_corner: bool,
+    // ashd: Point is over a hot corner that does nothing now.
+    pub hot_corner_held: bool,
     // Point is over the overview.
     pub overview: bool,
 }
@@ -4035,9 +4037,14 @@ impl Niri {
                 .or_else(|| layer_toplevel_under(Layer::Background));
         } else {
             if self.is_inside_hot_corner(output, pos_within_output) {
-                rv.overview = is_overview_open;
-                rv.hot_corner = true;
-                return rv;
+                // ashd: a screen capture of the shell goes on, and gets the pointer.
+                let layer = under.as_ref().and_then(|(_, (_, layer))| layer.as_ref());
+                if !self.is_hot_corner_held(layer) {
+                    rv.overview = is_overview_open;
+                    rv.hot_corner = true;
+                    return rv;
+                }
+                rv.hot_corner_held = true;
             }
 
             under = under
