@@ -3641,7 +3641,8 @@ impl Niri {
         Some((output, pos_within_output))
     }
 
-    fn is_inside_hot_corner(&self, output: &Output, pos: Point<f64, Logical>) -> bool {
+    // ashd: public
+    pub fn is_inside_hot_corner(&self, output: &Output, pos: Point<f64, Logical>) -> bool {
         let config = self.config.borrow();
         let hot_corners = output
             .user_data()
@@ -3741,7 +3742,7 @@ impl Niri {
                     .surface_under(pos_within_output - loc, WindowSurfaceType::ALL)
                     .is_some()
             });
-            return revealed;
+            return revealed || self.is_inside_fullscreen_hot_corner(output, pos_within_output);
         }
 
         if self.is_inside_hot_corner(output, pos_within_output) {
@@ -4039,6 +4040,16 @@ impl Niri {
             under = under
                 .or_else(|| layer_surface_under_impl(Layer::Top, true, true))
                 .or_else(|| layer_surface_under_impl(Layer::Top, false, true));
+
+            // ashd: under everything that is over the window.
+            if self.is_inside_fullscreen_hot_corner(output, pos_within_output) {
+                let is_free = under.is_none() && !self.is_pointer_constrained();
+                if is_free && !self.is_hot_corner_held(None) {
+                    rv.hot_corner = true;
+                    return rv;
+                }
+                rv.hot_corner_held = true;
+            }
 
             under = under
                 .or_else(interactive_moved_window_under)

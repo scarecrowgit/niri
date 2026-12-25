@@ -1411,13 +1411,16 @@ and slide offsets) and `src/tests/ashd_edge_reveal.rs` (client level: edge push 
 pointer, clicking keeps it, leaving hides it; a held button blocks it; an edge's own dwell;
 namespace filter; not covered is untouched; off by default).
 
-## Hot corners under an overlay
+## Hot corners: under an overlay, over a fullscreen window
 
 ```kdl
 gestures {
-    hot-corners-off-under-overlay   // off by default
+    hot-corners-off-under-overlay   // both are off by default
+    hot-corners-over-fullscreen
 }
 ```
+
+### Under an overlay
 
 A hot corner takes the pointer from everything, also from an overlay of the shell. A screen capture of the
 shell is such an overlay: the pointer that went to the corner opened the overview, and the capture was lost.
@@ -1432,6 +1435,20 @@ interactivity and the keyboard, on any output. The pointer goes to what is there
   the overview; a window or a drag and drop may open it on purpose. But the first motion in the corner after the
   release does open it: under an overlay the option holds that off as well.
 - It is not in `hot-corners`, because outputs can have a block of that of their own.
+
+### Over a fullscreen window
+
+Upstream has no hot corners over a fullscreen window. With `hot-corners-over-fullscreen` they work there too, below
+everything that is drawn over the window:
+
+- not under a surface of the overlay layer that takes the pointer there, nor under a panel of `edge-reveal` that has
+  come out: that gets the pointer. A pointer that goes straight to the corner opens the overview before the dwell of
+  the edge is over, and with the overview open no edge reveals anything;
+- not while the client has the pointer locked or confined (games);
+- not while a button is held on the window, as anywhere;
+- together with `hot-corners-off-under-overlay` not under an overlay with the keyboard for itself.
+
+Four fingers up open the overview over a fullscreen window without any option.
 
 Files: `src/input/hot_corner_ext.rs`; `contents_under` in `src/niri.rs` and the two pointer motions in
 `src/input/mod.rs` ask it. Tests: `src/tests/ashd_hot_corner.rs`.

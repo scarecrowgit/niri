@@ -824,6 +824,29 @@ fn touchpad_four_finger_swipes_without_binds_use_niri_overview() {
     assert!(f.niri().layout.canvas_pan_gesture_end(None, None).is_none());
 }
 
+#[test]
+fn four_finger_swipes_work_over_a_fullscreen_window() {
+    let (mut f, id, surface) = set_up("strip");
+    let window = f.niri().layout.focus().unwrap().window.clone();
+    f.niri().layout.set_fullscreen(&window, true);
+    f.double_roundtrip(id);
+    let window = f.client(id).window(&surface);
+    window.set_size(OUTPUT_SIZE.0, OUTPUT_SIZE.1);
+    window.ack_last_and_commit();
+    f.double_roundtrip(id);
+    f.niri_complete_animations();
+    move_pointer(&mut f, id, WINDOW);
+    let output = f.niri_output(1);
+    let mon = f.niri().layout.monitor_for_output(&output).unwrap();
+    assert!(mon.render_above_top_layer());
+
+    touchpad_swipe(&mut f, 4, 20, 0., -10.);
+    assert!(f.niri().layout.is_overview_open());
+    f.niri_complete_animations();
+    touchpad_swipe(&mut f, 4, 20, 0., 10.);
+    assert!(!f.niri().layout.is_overview_open());
+}
+
 /// How far the overview is open on the output: 0 closed, 1 open.
 fn overview_progress(f: &mut Fixture) -> f64 {
     let output = f.niri_output(1);
