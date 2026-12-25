@@ -1181,6 +1181,10 @@ texture below; the scaled title strips have 4–7 px text there. So below `title
   padded 6/2 px; the focused window's label uses the `focus-ring` `active-color` (the accent);
 - bottom-left corner 4 px above the tile's top-left corner, ellipsized to the tile's on-screen
   width, none for tiles narrower than 24 px on screen; the scaled title strip stays underneath;
+- inside the working area: where there is no room above the window it is in the window's top-left
+  corner, 4 px from both edges (a strip that becomes a canvas has its windows one gap below the
+  edge). It leaves the screen at the top with its window. At the left edge it stays in sight
+  while the window reaches in, at the right edge it gets shorter (`place_label`);
 - opacity `clamp((title-labels-below − zoom) / 0.1, 0, 1)` of the *current* zoom, so labels fade
   in and out across the threshold during animations, pinches and wheel zooms (no popping);
 - not hit-tested (input goes to whatever is under the label); drawn above all canvas windows as

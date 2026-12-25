@@ -1092,11 +1092,16 @@ impl<W: LayoutElement> Workspace<W> {
         };
         let view = Rectangle::from_size(self.view_size);
         let label_room = canvas.title_labels_size * 2. + LABEL_GAP;
+        // Panels cover what is outside of it.
+        let area = self.scrolling.working_area();
 
         for (tile, top_left, width) in tiles {
+            let tile_size = tile.tile_size();
+            let height = tile_size.h * width / tile_size.w.max(1.);
+            // Above the tile, or in its corner.
             let room = Rectangle::new(
                 top_left - Point::from((0., label_room)),
-                Size::from((width, label_room)),
+                Size::from((width, label_room + height.min(label_room))),
             );
             if !room.overlaps(view) {
                 continue;
@@ -1111,10 +1116,13 @@ impl<W: LayoutElement> Workspace<W> {
                 style
             };
             let renderer = renderer.as_gles_renderer();
-            if let Some(elem) = tile
-                .title_bar()
-                .label_element(renderer, style, top_left, width, alpha)
-            {
+            if let Some(elem) = tile.title_bar().label_element(
+                renderer,
+                style,
+                Rectangle::new(top_left, Size::from((width, height))),
+                area,
+                alpha,
+            ) {
                 push(WorkspaceRenderElement::CanvasDecor(
                     CanvasDecorRenderElement::Label(elem),
                 ));
