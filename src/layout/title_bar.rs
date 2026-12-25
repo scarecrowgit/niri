@@ -518,9 +518,9 @@ impl TitleBar {
     }
 
     /// Canvas title label: the title (or the subtitle if there is none) at `style.size` logical
-    /// px regardless of the canvas zoom, ellipsized to `max_width` (the on-screen tile width,
-    /// logical px), with its bottom-left corner `LABEL_GAP` above `tile_top_left` (view
-    /// coordinates). `None` if there is no text or the tile is too narrow.
+    /// px regardless of the canvas zoom, ellipsized to the width of `tile` (as it is on the screen,
+    /// view coordinates), and placed at it by [`place_label`] so that `area` does not cut it.
+    /// `None` if there is no text or the tile is too narrow.
     ///
     /// Textures are cached per (text, font, size, colours, scale, width bucket), so changing the
     /// zoom re-rasterizes at most when the width crosses into a bucket not seen recently.
@@ -528,11 +528,11 @@ impl TitleBar {
         &self,
         renderer: &mut GlesRenderer,
         style: LabelStyle,
-        tile_top_left: Point<f64, Logical>,
-        max_width: f64,
+        tile: Rectangle<f64, Logical>,
+        area: Rectangle<f64, Logical>,
         alpha: f32,
     ) -> Option<PrimaryGpuTextureRenderElement> {
-        if max_width < LABEL_MIN_WIDTH || alpha <= 0. {
+        if tile.size.w < LABEL_MIN_WIDTH || alpha <= 0. {
             return None;
         }
         let text = self
@@ -542,15 +542,23 @@ impl TitleBar {
             .or(self.subtitle.as_deref())
             .filter(|t| !t.trim().is_empty())?;
         let scale = self.scale;
-        let bucket = label_bucket(max_width * scale)?;
+        let bucket = label_bucket(tile.size.w * scale)?;
 
         let font = &self.config.font;
-        let texture = self
+        let mut texture = self
             .labels
             .get(renderer, text, font, style, bucket, scale)?;
 
-        let size = texture.logical_size();
-        let loc = tile_top_left - Point::from((0., LABEL_GAP + size.h));
+        // Beside the right edge of the area there may be room for less.
+        let mut loc = place_label(tile, texture.logical_size(), area);
+        let room = area.loc.x + area.size.w - loc.x;
+        if (LABEL_MIN_WIDTH..texture.logical_size().w).contains(&room) {
+            let bucket = label_bucket(room * scale)?;
+            texture = self
+                .labels
+                .get(renderer, text, font, style, bucket, scale)?;
+            loc = place_label(tile, texture.logical_size(), area);
+        }
         let loc = loc.to_physical_precise_round(scale).to_logical(scale);
         let elem = TextureRenderElement::from_texture_buffer(
             texture,
@@ -572,6 +580,28 @@ impl TitleBar {
     pub fn has_text_texture(&self) -> bool {
         self.text.borrow().texture.is_some()
     }
+}
+
+/// Where the canvas title label of a tile goes (view coordinates): with its bottom-left corner
+/// [`LABEL_GAP`] above the top-left corner of the tile. If the top of `area` would cut it there, it
+/// goes as far into the corner of the tile instead. And it stays in the area while the left side of
+/// the tile is out of it.
+fn place_label(
+    tile: Rectangle<f64, Logical>,
+    label: Size<f64, Logical>,
+    area: Rectangle<f64, Logical>,
+) -> Point<f64, Logical> {
+    let above = tile.loc.y - LABEL_GAP - label.h;
+    let is_inside = above < area.loc.y && label.h + LABEL_GAP * 2. <= tile.size.h;
+    let (y, inset) = match is_inside {
+        true => (tile.loc.y + LABEL_GAP, LABEL_GAP),
+        false => (above, 0.),
+    };
+
+    let left = tile.loc.x + inset;
+    let most = tile.loc.x + tile.size.w - inset - label.w;
+    let x = (area.loc.x + inset).min(most).max(left);
+    Point::from((x, y))
 }
 
 /// Height that the title strip adds to the tile of a window with these rules, for computing
@@ -757,6 +787,37 @@ mod label_tests {
             text_color: Color::from_rgba8_unpremul(255, 255, 255, 255),
             background_color: Some(Color::from_rgba8_unpremul(0, 0, 0, 255)),
         }
+    }
+
+    #[test]
+    fn labels_are_not_cut_at_the_edges_of_the_area() {
+        // The working area beside a rail and above a bar, and a label of 100 x 20.
+        let area = Rectangle::new(Point::from((64., 0.)), Size::from((1856., 1028.)));
+        let label = Size::from((100., 20.));
+        let place = |x: f64, y: f64, w: f64, h: f64| {
+            let tile = Rectangle::new(Point::from((x, y)), Size::from((w, h)));
+            let loc = place_label(tile, label, area);
+            (loc.x, loc.y)
+        };
+
+        // Above the window where there is room, to the pixel.
+        assert_eq!(place(300., 200., 400., 300.), (300., 176.));
+        assert_eq!(place(300., 24., 400., 300.), (300., 0.));
+        // At the top edge in the corner of the window, as with the gap of a strip.
+        assert_eq!(place(300., 23., 400., 300.), (304., 27.));
+        assert_eq!(place(300., 12., 400., 300.), (304., 16.));
+        assert_eq!(place(300., 0., 400., 300.), (304., 4.));
+        // It goes out of sight with its window.
+        assert_eq!(place(300., -40., 400., 300.), (304., -36.));
+        // A window that is too low for it keeps it above.
+        assert_eq!(place(300., 12., 400., 27.), (300., -12.));
+
+        // At the left edge it stays in sight as long as the window is wide enough.
+        assert_eq!(place(0., 200., 400., 300.), (64., 176.));
+        assert_eq!(place(-250., 200., 400., 300.), (50., 176.));
+        assert_eq!(place(0., 12., 400., 300.), (68., 16.));
+        // A window that is narrower than the label does not move it.
+        assert_eq!(place(0., 200., 80., 300.), (0., 176.));
     }
 
     /// Looks up the label of an 800 px wide tile at `zoom` the way `label_element` does;
