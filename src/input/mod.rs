@@ -3125,6 +3125,9 @@ impl State {
 
         pointer.frame(self);
 
+        // ashd: for the log.
+        let was_overview_open = self.niri.layout.is_overview_open();
+
         // contents_under() will return no surface when the hot corner should trigger, so
         // pointer.motion() will set the current focus to None.
         if under.hot_corner && pointer.current_focus().is_none() {
@@ -3139,6 +3142,7 @@ impl State {
         }
         // ashd: once it is free again, the pointer has to come there anew.
         self.niri.pointer_inside_hot_corner |= under.hot_corner_held;
+        self.log_hot_corner(was_inside_hot_corner, was_overview_open);
 
         // Activate a new confinement if necessary.
         self.niri.maybe_activate_pointer_constraint();
@@ -3219,6 +3223,9 @@ impl State {
 
         pointer.frame(self);
 
+        // ashd: for the log.
+        let was_overview_open = self.niri.layout.is_overview_open();
+
         // contents_under() will return no surface when the hot corner should trigger, so
         // pointer.motion() will set the current focus to None.
         if under.hot_corner && pointer.current_focus().is_none() {
@@ -3233,6 +3240,7 @@ impl State {
         }
         // ashd: once it is free again, the pointer has to come there anew.
         self.niri.pointer_inside_hot_corner |= under.hot_corner_held;
+        self.log_hot_corner(was_inside_hot_corner, was_overview_open);
 
         self.niri.maybe_activate_pointer_constraint();
 
