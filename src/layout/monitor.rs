@@ -10,6 +10,7 @@ use smithay::backend::renderer::element::utils::{
 use smithay::output::Output;
 use smithay::utils::{Logical, Point, Rectangle, Size};
 
+use super::beam::Beam; // ashd
 use super::canvas::AnimatedZoom; // ashd
 use super::fullscreen_ws::FullscreenReturn; // ashd
 use super::insert_hint_element::{InsertHintElement, InsertHintRenderElement};
@@ -25,6 +26,7 @@ use crate::animation::{Animation, Clock};
 use crate::input::swipe_tracker::SwipeTracker;
 use crate::layout::RenderLayer;
 use crate::niri_render_elements;
+use crate::render_helpers::light::LightRenderElement; // ashd
 use crate::render_helpers::primary_gpu_texture::PrimaryGpuTextureRenderElement; // ashd
 use crate::render_helpers::renderer::NiriRenderer;
 use crate::render_helpers::shadow::ShadowRenderElement;
@@ -95,6 +97,8 @@ pub struct Monitor<W: LayoutElement> {
     /// ashd: the zoom, the partings or the moves started to change, or a label did, and nobody was
     /// told to redraw the output for it yet.
     pub(super) overview_needs_redraw: bool,
+    /// ashd: the beam of light to the focused window.
+    pub(super) beam: Beam<W::Id>,
     /// Clock for driving animations.
     pub(super) clock: Clock,
     /// Configurable properties of the layout as received from the parent layout.
@@ -207,6 +211,7 @@ niri_render_elements! {
         SolidColor = SolidColorRenderElement,
         // ashd: labels of the workspaces in the overview.
         Label = PrimaryGpuTextureRenderElement,
+        Light = LightRenderElement, // ashd
     }
 }
 
@@ -362,6 +367,7 @@ impl<W: LayoutElement> Monitor<W> {
             workspace_partings: Partings::default(),       // ashd
             workspace_moves: Vec::new(),                   // ashd
             overview_needs_redraw: false,                  // ashd
+            beam: Beam::default(),                         // ashd
             workspace_switch: None,
             clock,
             base_options,
@@ -1185,6 +1191,7 @@ impl<W: LayoutElement> Monitor<W> {
             }
             None => (),
         }
+        self.beam.advance_animations(); // ashd
 
         for ws in &mut self.workspaces {
             ws.advance_animations();
@@ -1197,6 +1204,7 @@ impl<W: LayoutElement> Monitor<W> {
             .is_some_and(|s| s.is_animation_ongoing())
             || self.overview_target_zoom.is_animating() // ashd
             || self.are_workspaces_moving() // ashd
+            || self.beam.are_animations_ongoing() // ashd
             || self.workspaces.iter().any(|ws| ws.are_animations_ongoing())
     }
 
@@ -1385,6 +1393,7 @@ impl<W: LayoutElement> Monitor<W> {
         }
 
         self.insert_hint_element.update_shaders();
+        self.beam.damage_all(); // ashd
     }
 
     pub fn update_output_size(&mut self) {
@@ -2055,6 +2064,15 @@ impl<W: LayoutElement> Monitor<W> {
                 }
             }
         }
+
+        // ashd: the beam to the focused window, under all windows. It is not a part of a workspace.
+        self.beam.render(ctx.renderer, &mut |elem| {
+            let elem = MonitorInnerRenderElement::Light(elem);
+            let elem = RescaleRenderElement::from_element(elem, Point::default(), 1.);
+            let elem =
+                RelocateRenderElement::from_element(elem, Point::default(), Relocate::Relative);
+            push(elem);
+        });
     }
 
     pub fn render_workspace_shadows<R: NiriRenderer>(

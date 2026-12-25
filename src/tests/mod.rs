@@ -9,6 +9,7 @@ mod animations;
 mod ashd_activation; // ashd
 mod ashd_edge_reveal; // ashd
 mod ashd_focus; // ashd
+mod ashd_focus_light; // ashd
 mod ashd_gestures; // ashd
 mod ashd_mru; // ashd
 mod ashd_overview; // ashd

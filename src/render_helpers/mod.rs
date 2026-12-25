@@ -36,6 +36,7 @@ pub mod debug;
 pub mod effect_buffer;
 pub mod framebuffer_effect;
 pub mod gradient_fade_texture;
+pub mod light; // ashd
 pub mod memory;
 pub mod minify; // ashd
 pub mod offscreen;

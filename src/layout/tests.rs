@@ -18,6 +18,7 @@ mod animations;
 mod canvas; // ashd
 mod client_scale; // ashd
 mod decorations; // ashd
+mod focus_light; // ashd
 mod focus_vxwm; // ashd
 mod fullscreen;
 mod fullscreen_ws; // ashd
@@ -4399,11 +4400,18 @@ prop_compose! {
         default_workspace_mode in prop::option::of(arbitrary_workspace_mode()),
         title_bar in prop::option::of(arbitrary_title_bar()), // ashd
         work_area in prop::option::of(arbitrary_work_area()), // ashd
+        light in any::<[bool; 3]>(), // ashd: focus frame, its glow, beam
     ) -> niri_config::LayoutPart {
         niri_config::LayoutPart {
             default_workspace_mode,
             title_bar,
             work_area,
+            // ashd
+            focus_frame: light[0].then(|| niri_config::FocusFramePart {
+                glow: light[1].then(Default::default),
+                ..Default::default()
+            }),
+            focus_beam: light[2].then(Default::default),
             gaps,
             struts,
             center_focused_column,

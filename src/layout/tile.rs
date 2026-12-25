@@ -9,6 +9,7 @@ use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::utils::{Logical, Point, Rectangle, Scale, Size};
 
 use super::canvas::compensated_frame_width; // ashd
+use super::focus_frame::{FocusFrame, FramedTile}; // ashd
 use super::focus_ring::{FocusRing, FocusRingRenderElement};
 use super::opening_window::{OpenAnimation, OpeningWindowRenderElement};
 use super::overview_ext::Dimming; // ashd
@@ -25,6 +26,7 @@ use crate::render_helpers::background_effect::BackgroundEffectElement;
 use crate::render_helpers::border::BorderRenderElement;
 use crate::render_helpers::clipped_surface::{ClippedSurfaceRenderElement, RoundedCornerDamage};
 use crate::render_helpers::damage::ExtraDamage;
+use crate::render_helpers::light::LightRenderElement; // ashd
 use crate::render_helpers::offscreen::{OffscreenBuffer, OffscreenRenderElement};
 use crate::render_helpers::renderer::NiriRenderer;
 use crate::render_helpers::resize::ResizeRenderElement;
@@ -49,6 +51,9 @@ pub struct Tile<W: LayoutElement> {
 
     /// The focus ring around the window.
     focus_ring: FocusRing,
+
+    /// ashd: the frame of several colours around the focused window, and its glow.
+    focus_frame: FocusFrame,
 
     /// The shadow around the window.
     shadow: Shadow,
@@ -154,6 +159,7 @@ niri_render_elements! {
         ExtraDamage = ExtraDamage,
         BackgroundEffect = BackgroundEffectElement,
         TitleBar = TitleBarRenderElement, // ashd
+        Light = LightRenderElement, // ashd
     }
 }
 
@@ -227,6 +233,7 @@ impl<W: LayoutElement> Tile<W> {
             window,
             border: FocusRing::new(border_config.into()),
             focus_ring: FocusRing::new(focus_ring_config),
+            focus_frame: FocusFrame::new(options.layout.focus_frame.clone(), clock.clone()), // ashd
             shadow: Shadow::new(shadow_config),
             title_bar,
             sizing_mode,
@@ -306,6 +313,8 @@ impl<W: LayoutElement> Tile<W> {
 
         focus_ring_config.width = round_max1(focus_ring_config.width);
         self.focus_ring.update_config(focus_ring_config);
+        self.focus_frame
+            .update_config(&self.options.layout.focus_frame); // ashd
 
         let shadow_config = self.options.layout.shadow.merged_with(&rules.shadow);
         self.shadow.update_config(shadow_config);
@@ -316,6 +325,7 @@ impl<W: LayoutElement> Tile<W> {
     pub fn update_shaders(&mut self) {
         self.border.update_shaders();
         self.focus_ring.update_shaders();
+        self.focus_frame.update_shaders(); // ashd
         self.shadow.update_shaders();
         self.title_bar.update_shaders(); // ashd
     }
@@ -480,6 +490,8 @@ impl<W: LayoutElement> Tile<W> {
 
         focus_ring_config.width = round_max1(focus_ring_config.width);
         self.focus_ring.update_config(focus_ring_config);
+        self.focus_frame
+            .update_config(&self.options.layout.focus_frame); // ashd
 
         let shadow_config = self.options.layout.shadow.merged_with(&rules.shadow);
         self.shadow.update_config(shadow_config);
@@ -522,6 +534,7 @@ impl<W: LayoutElement> Tile<W> {
         }
 
         self.advance_dimming(); // ashd
+        self.focus_frame.advance_animations(); // ashd
 
         // ashd
         if self.zoom_transition.as_ref().is_some_and(|a| a.is_done()) {
@@ -552,6 +565,7 @@ impl<W: LayoutElement> Tile<W> {
             // ashd: a spinning ring/border gradient (ring_spin).
             || self.focus_ring.is_spinning()
             || self.border.is_spinning()
+            || self.focus_frame.are_animations_ongoing() // ashd
             // ashd: not a transition, nothing under the pointer moves.
             || self.dimming.as_ref().is_some_and(Dimming::is_animating)
     }
@@ -588,6 +602,14 @@ impl<W: LayoutElement> Tile<W> {
             .unwrap_or_else(|| !self.window.has_ssd());
         let border_width = self.visual_border_width().unwrap_or(0.);
 
+        // ashd: the frame covers the border, which goes away as the frame lights up. A border that
+        // is drawn as a background shows through a translucent window, so it stays.
+        self.focus_frame.set_lit(is_active);
+        let border_alpha = match draw_border_with_background {
+            true => 1.,
+            false => 1. - self.focus_frame.progress() as f32,
+        };
+
         // Do the inverse of tile_size() in order to handle the unfullscreen animation for windows
         // that were smaller than the fullscreen size, and therefore their animated_window_size() is
         // currently much smaller than the tile size.
@@ -623,7 +645,7 @@ impl<W: LayoutElement> Tile<W> {
             ),
             radius,
             self.scale,
-            1. - expanded_progress as f32,
+            (1. - expanded_progress as f32) * border_alpha, // ashd
         );
 
         let radius = if self.visual_border_width().is_some() {
@@ -640,6 +662,16 @@ impl<W: LayoutElement> Tile<W> {
             self.scale,
             1. - expanded_progress as f32,
         );
+
+        // ashd
+        self.focus_frame.update_render_elements(FramedTile {
+            size: animated_tile_size,
+            radius,
+            border: border_width,
+            scale: self.scale,
+            alpha: 1. - expanded_progress,
+            glow_alpha: self.opacity(),
+        });
 
         let draw_focus_ring_with_background = if self.border.is_off() {
             draw_border_with_background
@@ -853,7 +885,7 @@ impl<W: LayoutElement> Tile<W> {
         }
     }
 
-    fn expanded_progress(&self) -> f64 {
+    pub(super) fn expanded_progress(&self) -> f64 {
         if let Some(resize) = &self.resize_animation {
             if let Some(anim) = &resize.expanded_progress {
                 return anim.clamped_value().clamp(0., 1.);
@@ -1539,7 +1571,17 @@ impl<W: LayoutElement> Tile<W> {
             }
         }
 
-        if let Some(width) = self.visual_border_width() {
+        // ashd: the frame of the focused window, over its border.
+        if focus_ring && expanded_progress < 1. {
+            self.focus_frame
+                .render(ctx.renderer, location, &mut |elem| push(elem.into()));
+        }
+
+        // ashd: not under a frame that covers it.
+        let border = self
+            .visual_border_width()
+            .filter(|_| !self.border.is_transparent());
+        if let Some(width) = border {
             self.border.render(
                 ctx.renderer,
                 location + Point::from((width, width)),
@@ -1586,11 +1628,7 @@ impl<W: LayoutElement> Tile<W> {
 
         let scale = Scale::from(self.scale);
 
-        let tile_alpha = self
-            .alpha_animation
-            .as_ref()
-            .map_or(1., |alpha| alpha.anim.clamped_value()) as f32;
-        let tile_alpha = tile_alpha * self.dimming_alpha(); // ashd
+        let tile_alpha = self.opacity() as f32; // ashd: split off
 
         let mut pushed = false;
         self.window().set_offscreen_data(None);
@@ -1651,6 +1689,25 @@ impl<W: LayoutElement> Tile<W> {
         if !pushed {
             self.render_inner(ctx, location, xray_pos, focus_ring, &mut |elem| push(elem));
         }
+    }
+
+    /// ashd: opacity of the tile as a whole.
+    fn opacity(&self) -> f64 {
+        let alpha = self.alpha_animation.as_ref();
+        let alpha = alpha.map_or(1., |alpha| alpha.anim.clamped_value());
+        f64::from(alpha as f32 * self.dimming_alpha())
+    }
+
+    /// ashd: renders the glow of the focused window. It goes under all windows of the space.
+    pub fn render_glow<R: NiriRenderer>(
+        &self,
+        renderer: &mut R,
+        location: Point<f64, Logical>,
+        push: &mut dyn FnMut(TileRenderElement<R>),
+    ) {
+        let location = location + self.bob_offset();
+        self.focus_frame
+            .render_glow(renderer, location, &mut |elem| push(elem.into()));
     }
 
     pub fn store_unmap_snapshot_if_empty(
@@ -1799,6 +1856,17 @@ impl<W: LayoutElement> Tile<W> {
     /// ashd
     pub(super) fn focus_ring_mut(&mut self) -> &mut FocusRing {
         &mut self.focus_ring
+    }
+
+    /// ashd
+    #[cfg(test)]
+    pub fn focus_frame(&self) -> &FocusFrame {
+        &self.focus_frame
+    }
+
+    /// ashd
+    pub(super) fn focus_frame_mut(&mut self) -> &mut FocusFrame {
+        &mut self.focus_frame
     }
 
     pub fn options(&self) -> &Rc<Options> {

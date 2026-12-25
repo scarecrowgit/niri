@@ -52,6 +52,7 @@ use smithay::utils::{Logical, Point, Rectangle, Scale, Serial, Size, Transform};
 use tile::{Tile, TileRenderElement};
 use workspace::{WorkspaceAddWindowTarget, WorkspaceId};
 
+use self::beam::BeamFocus; // ashd
 pub use self::monitor::MonitorRenderElement;
 use self::monitor::{Monitor, WorkspaceSwitch};
 use self::workspace::{OutputId, Workspace};
@@ -77,11 +78,13 @@ use crate::utils::{
 use crate::window::ResolvedWindowRules;
 
 // ashd: infinite canvas workspace mode.
+pub mod beam; // ashd
 pub mod canvas;
 pub mod canvas_grid; // ashd
 pub mod client_scale; // ashd
 pub mod closing_window;
 pub mod floating;
+pub mod focus_frame; // ashd
 pub mod focus_ring;
 pub mod fullscreen_ws;
 pub mod insert_hint_element;
@@ -3020,6 +3023,15 @@ impl<W: LayoutElement> Layout<W> {
                     && !matches!(self.interactive_move, Some(InteractiveMoveState::Moving(_)));
                 mon.set_overview_progress(self.overview_progress.as_ref());
                 mon.update_render_elements(is_active);
+
+                // ashd
+                let is_moving =
+                    matches!(self.interactive_move, Some(InteractiveMoveState::Moving(_)));
+                mon.update_beam(match self.is_active {
+                    _ if idx != *active_monitor_idx || is_moving => BeamFocus::Away,
+                    true => BeamFocus::Here,
+                    false => BeamFocus::Covered,
+                });
             }
         }
     }
@@ -5137,7 +5149,7 @@ impl<W: LayoutElement> Layout<W> {
 
     pub fn render_interactive_move_for_output<R: NiriRenderer>(
         &self,
-        ctx: RenderCtx<R>,
+        mut ctx: RenderCtx<R>, // ashd: mut
         output: &Output,
         push: &mut dyn FnMut(MinifyRenderElement<RescaleRenderElement<TileRenderElement<R>>>),
     ) {
@@ -5162,16 +5174,19 @@ impl<W: LayoutElement> Layout<W> {
         // ashd: same minifying filter as the canvas windows it is dragged over.
         let minify = canvas_zoom < 1. && self.options.layout.canvas.smooth_zoom_out;
 
+        // ashd: split off
+        let push = &mut |elem| {
+            let elem = RescaleRenderElement::from_element(
+                elem,
+                pos_in_backdrop.to_physical_precise_round(scale),
+                zoom,
+            );
+            push(MinifyRenderElement::new(elem, minify));
+        };
         move_
             .tile
-            .render(ctx, pos_in_backdrop, xray_pos, true, &mut |elem| {
-                let elem = RescaleRenderElement::from_element(
-                    elem,
-                    pos_in_backdrop.to_physical_precise_round(scale),
-                    zoom,
-                );
-                push(MinifyRenderElement::new(elem, minify));
-            });
+            .render(ctx.r(), pos_in_backdrop, xray_pos, true, push);
+        move_.tile.render_glow(ctx.renderer, pos_in_backdrop, push); // ashd
     }
 
     pub fn refresh(&mut self, is_active: bool) {
