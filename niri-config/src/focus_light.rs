@@ -400,7 +400,7 @@ mod tests {
     use crate::Config;
 
     fn layout(text: &str) -> crate::Layout {
-        Config::parse_mem(&format!("layout {{ {text} }}"))
+        Config::parse_mem(&format!("layout {{\n{text}\n}}"))
             .unwrap()
             .layout
     }
@@ -424,7 +424,7 @@ mod tests {
         let beam = layout("focus-beam {}");
         assert!(!beam.focus_beam.off && beam.focus_frame.off);
 
-        let off = layout("focus-frame { off; glow { off; }; }; focus-beam { off; }");
+        let off = layout("focus-frame { off; glow { off; }; }\nfocus-beam { off; }");
         assert!(off.focus_frame.off && off.focus_frame.glow.off && off.focus_beam.off);
     }
 
@@ -507,7 +507,7 @@ mod tests {
     #[test]
     fn stops_without_a_place_are_spread_evenly() {
         let at = |text: &str| -> Vec<f64> {
-            let frame = layout(&format!("focus-frame {{ {text} }}")).focus_frame;
+            let frame = layout(&format!("focus-frame {{\n{text}\n}}")).focus_frame;
             frame.stops.iter().map(|stop| stop.at).collect()
         };
         assert_eq!(at(r##"stop "#fff""##), [0.]);

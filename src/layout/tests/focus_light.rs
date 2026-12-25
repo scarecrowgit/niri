@@ -263,6 +263,42 @@ fn frame_covers_the_border() {
 }
 
 #[test]
+fn light_changes_with_the_canvas_zoom() {
+    let mut options = options();
+    options.layout.border.width = 3.;
+    let mut layout = set_up(options, [window(1), window(2)]);
+    check_ops_on_layout(&mut layout, [Op::ToggleWorkspaceMode]);
+    settle(&mut layout);
+    for zoom in [0.62, 0.1, 0.8, 1.5, 4., 1.] {
+        check_ops_on_layout(&mut layout, [Op::CanvasSetZoom(zoom)]);
+        // Every step on the way, too.
+        for _ in 0..50 {
+            frame(&mut layout, 16);
+        }
+        settle(&mut layout);
+        let before = commits(&layout);
+        assert_eq!(lit(&layout), [2]);
+        frame(&mut layout, 16);
+        assert_eq!(commits(&layout), before);
+    }
+}
+
+#[test]
+fn light_of_a_window_smaller_than_its_border() {
+    let mut options = options();
+    options.layout.border.width = 40.;
+    options.layout.focus_frame.width = 1.;
+    let tiny = Op::AddWindow {
+        params: TestWindowParams {
+            bbox: Rectangle::from_size(Size::from((1, 1))),
+            ..TestWindowParams::new(1)
+        },
+    };
+    let layout = set_up(options, [tiny]);
+    assert_eq!(lit(&layout), [1]);
+}
+
+#[test]
 fn border_comes_back() {
     let mut layout = set_up(options(), [window(1), window(2)]);
     assert!(tile(&layout, 2).border().is_transparent());

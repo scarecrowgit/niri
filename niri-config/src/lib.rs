@@ -2137,6 +2137,153 @@ mod tests {
                     corner_radius: 0.0,
                     clip: false,
                 },
+                focus_frame: FocusFrame {
+                    off: true,
+                    width: 1.5,
+                    angle: 100.0,
+                    stops: [
+                        GradientStop {
+                            color: Color {
+                                r: 0.60784316,
+                                g: 0.5294118,
+                                b: 0.9607843,
+                                a: 1.0,
+                            },
+                            at: 0.0,
+                        },
+                        GradientStop {
+                            color: Color {
+                                r: 0.35686275,
+                                g: 0.6156863,
+                                b: 1.0,
+                                a: 1.0,
+                            },
+                            at: 0.26,
+                        },
+                        GradientStop {
+                            color: Color {
+                                r: 0.30980393,
+                                g: 0.81960785,
+                                b: 0.70980394,
+                                a: 1.0,
+                            },
+                            at: 0.5,
+                        },
+                        GradientStop {
+                            color: Color {
+                                r: 0.9490196,
+                                g: 0.75686276,
+                                b: 0.30588236,
+                                a: 1.0,
+                            },
+                            at: 0.75,
+                        },
+                        GradientStop {
+                            color: Color {
+                                r: 1.0,
+                                g: 0.41960785,
+                                b: 0.35686275,
+                                a: 1.0,
+                            },
+                            at: 1.0,
+                        },
+                    ],
+                    fade: (
+                        1.0,
+                        1.0,
+                    ),
+                    light_up: FrameLightUpAnim(
+                        Animation {
+                            off: false,
+                            kind: Easing(
+                                EasingParams {
+                                    duration_ms: 520,
+                                    curve: CubicBezier(
+                                        0.16,
+                                        1.0,
+                                        0.3,
+                                        1.0,
+                                    ),
+                                },
+                            ),
+                        },
+                    ),
+                    glow: FocusGlow {
+                        off: true,
+                        blur: 18.0,
+                        spread: 1.0,
+                        opacity: 0.3,
+                        light_up: GlowLightUpAnim(
+                            Animation {
+                                off: false,
+                                kind: Easing(
+                                    EasingParams {
+                                        duration_ms: 700,
+                                        curve: CubicBezier(
+                                            0.16,
+                                            1.0,
+                                            0.3,
+                                            1.0,
+                                        ),
+                                    },
+                                ),
+                            },
+                        ),
+                    },
+                },
+                focus_beam: FocusBeam {
+                    off: true,
+                    color: Color {
+                        r: 1.0,
+                        g: 1.0,
+                        b: 1.0,
+                        a: 1.0,
+                    },
+                    width: 1.25,
+                    opacity: 0.75,
+                    glow: BeamGlow {
+                        width: 5.0,
+                        blur: 3.0,
+                        opacity: 0.16,
+                    },
+                    from: Screen,
+                    lane: None,
+                    bend: 3.0,
+                    ramp: 0.85,
+                    dim: 0.25,
+                    travel: BeamTravelAnim(
+                        Animation {
+                            off: false,
+                            kind: Easing(
+                                EasingParams {
+                                    duration_ms: 420,
+                                    curve: CubicBezier(
+                                        0.22,
+                                        1.0,
+                                        0.36,
+                                        1.0,
+                                    ),
+                                },
+                            ),
+                        },
+                    ),
+                    fade: BeamFadeAnim(
+                        Animation {
+                            off: false,
+                            kind: Easing(
+                                EasingParams {
+                                    duration_ms: 280,
+                                    curve: CubicBezier(
+                                        0.22,
+                                        1.0,
+                                        0.36,
+                                        1.0,
+                                    ),
+                                },
+                            ),
+                        },
+                    ),
+                },
                 create_workspaces_by_index: false,
                 fullscreen_workspaces: false,
             },

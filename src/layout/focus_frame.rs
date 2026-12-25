@@ -53,6 +53,15 @@ pub fn gradient_vector(size: Size<f64, Logical>, angle: f64) -> (f64, f64) {
     (sin / length, -cos / length)
 }
 
+/// The rectangle of a tile of this size with `by` more on every side, or less, down to nothing.
+fn grown(size: Size<f64, Logical>, by: f64) -> Rectangle<f64, Logical> {
+    let grow = |x: f64| f64::max(x + by * 2., 0.);
+    Rectangle::new(
+        Point::from((-by, -by)),
+        Size::from((grow(size.w), grow(size.h))),
+    )
+}
+
 /// All stops of the shader: the last one is repeated.
 fn pad_stops(stops: &[GradientStop]) -> [(Color, f64); MAX_STOPS] {
     let last = stops.last().map_or((Color::default(), 0.), |stop| {
@@ -199,16 +208,18 @@ impl FocusFrame {
         let config = &self.config;
         let zoom = self.zoom;
         let pixel = 1. / (scale * zoom);
-        let ceil = |logical: f64| (logical / pixel).ceil() * pixel;
+        // What is drawn scaled is rounded to whole pixels before that, too.
+        let ceil = |logical: f64| (logical * scale).ceil() / scale;
 
-        let tile_rect = Rectangle::from_size(size);
         let radius = radius.fit_to(size.w as f32, size.h as f32);
         // A rounded corner of the border starts at a rounded corner of the window.
         let inner_radius = radius.expanded_by(-border as f32);
         let stops = pad_stops(&config.stops);
 
-        // The pieces are rounded to pixels one by one when they are drawn scaled, which would leave
-        // gaps between them, or draw some pixels twice.
+        // The pieces, and the window, are rounded to pixels one by one when they are drawn scaled.
+        // That would leave gaps between the pieces, or draw some pixels twice, so there is one. And
+        // the frame goes on for a pixel under the window, the glow for half of one under the frame.
+        let under = if zoom == 1. { 0. } else { pixel };
         let cut = |outer, inner, radius| match zoom {
             1. => around(outer, inner, radius, scale),
             _ => vec![outer],
@@ -217,8 +228,8 @@ impl FocusFrame {
         // Everything of the frame is relative to its outer edge.
         let width = config.width / zoom;
         let outset = width - border;
-        let origin = Point::from((-outset, -outset));
-        let box_size = size + Size::from((outset, outset)).upscale(2.);
+        let frame_box = grown(size, outset);
+        let (origin, box_size) = (frame_box.loc, frame_box.size);
         let progress = self.progress();
         let reveal = match progress {
             1. => f64::from(i32::MAX),
@@ -229,7 +240,7 @@ impl FocusFrame {
             box_size,
             box_radius: inner_radius.expanded_by(width as f32),
             pixel,
-            width,
+            width: width + under,
             sigma: 0.,
             hole: Rectangle::default(),
             hole_radius: CornerRadius::default(),
@@ -239,21 +250,13 @@ impl FocusFrame {
             stops,
         };
         let reach = ceil(outset.max(0.));
-        let window = Rectangle::new(
-            Point::from((border, border)),
-            size - Size::from((border, border)).upscale(2.),
-        );
         let relative = |rect: Rectangle<f64, Logical>, origin| {
             Rectangle::new(rect.loc - origin, rect.size) //
         };
-        let outer = Rectangle::new(
-            Point::from((-reach, -reach)),
-            size + Size::from((reach, reach)).upscale(2.),
-        );
         let areas = if width > 0. {
             cut(
-                relative(outer, origin),
-                relative(window, origin),
+                relative(grown(size, reach), origin),
+                relative(grown(size, -border), origin),
                 inner_radius,
             )
         } else {
@@ -271,14 +274,10 @@ impl FocusFrame {
         let spread = glow.spread / zoom;
         // Without a blur it still is a glow for the shader.
         let sigma = f64::max(glow.blur / zoom, pixel / 100.);
-        let origin = Point::from((-spread, -spread));
-        let box_size = size + Size::from((spread, spread)).upscale(2.);
+        let glow_box = grown(size, spread);
+        let (origin, box_size) = (glow_box.loc, glow_box.size);
         let reach = ceil(spread + sigma * 3.);
-        let outer = Rectangle::new(
-            Point::from((-reach, -reach)),
-            size + Size::from((reach, reach)).upscale(2.),
-        );
-        let hole = relative(tile_rect, origin);
+        let hole = relative(grown(size, -under / 2.), origin);
         let params = FrameParams {
             area: Rectangle::default(),
             box_size,
@@ -293,7 +292,7 @@ impl FocusFrame {
             gradient: gradient_vector(box_size, config.angle),
             stops,
         };
-        let areas = cut(relative(outer, origin), hole, radius);
+        let areas = cut(relative(grown(size, reach), origin), hole, radius);
         update_pieces(&mut self.glow, areas, params, origin);
     }
 
