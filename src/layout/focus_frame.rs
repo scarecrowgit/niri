@@ -74,7 +74,8 @@ fn pad_stops(stops: &[GradientStop]) -> [(Color, f64); MAX_STOPS] {
     rv
 }
 
-/// `outer` without `inner`, whose corners stay if they are round, in rectangles that do not overlap.
+/// `outer` without `inner`, whose corners stay if they are round, in rectangles that do not
+/// overlap.
 fn around(
     outer: Rectangle<f64, Logical>,
     inner: Rectangle<f64, Logical>,

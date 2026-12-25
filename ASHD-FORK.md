@@ -2497,6 +2497,10 @@ replace the earlier ones. `animations { off; }` makes the animations immediate.
 
 ### Limitations
 
+- In the overview and on a zoomed canvas niri rounds the window and the frame to pixels one by one, so an
+  edge of the frame there is between 1 and 2 px wide.
+- `draw-border-with-background` is on by itself for windows without server-side decorations: under the
+  faint lower part of the frame their border shows through.
 - niri does not know which surface of the shell is open: `dim` is the same for a popup and the launcher.
 - The end of the beam is under the glow, not over it. The glow has at most 15 % there.
 - The corners of the glow are the ones of a square window.

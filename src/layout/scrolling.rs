@@ -3156,7 +3156,8 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         // ashd: the glow of the focused window, under all windows.
         let active = self.tiles_with_render_positions().next();
         let is_moving = self.columns[self.active_column_idx].is_moving_between_workspaces();
-        if let Some((tile, pos, _)) = active.filter(|_| focus_ring && layer.is_normal() != is_moving)
+        if let Some((tile, pos, _)) =
+            active.filter(|_| focus_ring && layer.is_normal() != is_moving)
         {
             tile.render_glow(ctx.renderer, pos, &mut |elem| push(elem.into()));
         }

@@ -351,8 +351,7 @@ impl<W: LayoutElement> Monitor<W> {
             BeamFocus::Covered => config.dim,
             BeamFocus::Away => 0.,
         };
-        self.beam
-            .update(target, level, &config, &self.clock, scale);
+        self.beam.update(target, level, &config, &self.clock, scale);
     }
 }
 

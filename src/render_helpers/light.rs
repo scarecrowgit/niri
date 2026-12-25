@@ -63,6 +63,8 @@ pub struct BeamParams {
     pub ramp: f64,
 }
 
+// There are a few of them at a time.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Params {
     Frame(FrameParams),

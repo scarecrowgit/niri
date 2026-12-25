@@ -464,7 +464,10 @@ mod tests {
         );
 
         let frame = layout.focus_frame;
-        assert_eq!((frame.width, frame.angle, frame.fade), (2., 45., (0.8, 0.28)));
+        assert_eq!(
+            (frame.width, frame.angle, frame.fade),
+            (2., 45., (0.8, 0.28))
+        );
         // A stop does not come before the previous one, as in CSS.
         let at: Vec<f64> = frame.stops.iter().map(|stop| stop.at).collect();
         assert_eq!(at, [0.1, 0.6, 0.6]);

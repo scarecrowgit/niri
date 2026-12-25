@@ -52,8 +52,8 @@ use smithay::utils::{Logical, Point, Rectangle, Scale, Serial, Size, Transform};
 use tile::{Tile, TileRenderElement};
 use workspace::{WorkspaceAddWindowTarget, WorkspaceId};
 
-pub use self::monitor::MonitorRenderElement;
 use self::beam::BeamFocus; // ashd
+pub use self::monitor::MonitorRenderElement;
 use self::monitor::{Monitor, WorkspaceSwitch};
 use self::workspace::{OutputId, Workspace};
 use crate::animation::{Animation, Clock};
@@ -78,10 +78,10 @@ use crate::utils::{
 use crate::window::ResolvedWindowRules;
 
 // ashd: infinite canvas workspace mode.
+pub mod beam; // ashd
 pub mod canvas;
 pub mod canvas_grid; // ashd
 pub mod client_scale; // ashd
-pub mod beam; // ashd
 pub mod closing_window;
 pub mod floating;
 pub mod focus_frame; // ashd
