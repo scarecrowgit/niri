@@ -34,6 +34,7 @@ use crate::render_helpers::border::BorderRenderElement;
 use crate::render_helpers::clipped_surface::ClippedSurfaceRenderElement;
 use crate::render_helpers::gradient_fade_texture::GradientFadeTextureRenderElement;
 use crate::render_helpers::light::LightRenderElement; // ashd
+use crate::render_helpers::minify::{MinifyMode, MinifyRenderElement}; // ashd
 use crate::render_helpers::offscreen::{OffscreenBuffer, OffscreenRenderElement};
 use crate::render_helpers::primary_gpu_texture::PrimaryGpuTextureRenderElement;
 use crate::render_helpers::renderer::NiriRenderer;
@@ -130,6 +131,10 @@ niri_render_elements! {
         Offscreen = OffscreenRenderElement,
         Thumbnail = RelocateRenderElement<RescaleRenderElement<ThumbnailRenderElement<R>>>,
         Light = LightRenderElement, // ashd
+        // ashd: a preview in the band.
+        SmoothThumbnail = MinifyRenderElement<
+            RelocateRenderElement<RescaleRenderElement<ThumbnailRenderElement<R>>>,
+        >,
     }
 }
 
@@ -477,6 +482,11 @@ impl Thumbnail {
                 (preview_geo.loc + offset + bob_offset).to_physical_precise_round(scale),
                 Relocate::Relative,
             );
+            // ashd: small text can be read with a filter for the zoom.
+            if band.is_some() {
+                let elem = MinifyRenderElement::with_mode(elem, MinifyMode::Sharp);
+                return WindowMruUiRenderElement::SmoothThumbnail(elem);
+            }
             WindowMruUiRenderElement::Thumbnail(elem)
         };
 
@@ -1466,13 +1476,19 @@ impl Inner {
 
             // If we found current_geo, and the strip width is already bigger than the working
             // width, no need to compute further.
-            if current_geo.size.w != 0. && strip_width > working_width {
+            if current_geo.size.w != 0. && strip_width > output_size.w.max(working_width) {
                 break;
             }
         }
 
         // If the whole strip fits on screen, center it.
-        if strip_width <= working_width {
+        // ashd: in the band also if that leaves less room at the sides than for the next window.
+        let in_band = !self.config.borrow().recent_windows.band.off;
+        let max_width = match in_band {
+            true => output_size.w - self.gap() * 2.,
+            false => working_width,
+        };
+        if strip_width <= max_width {
             return -(output_size.w - strip_width) / 2.;
         }
 

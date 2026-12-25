@@ -445,15 +445,7 @@ fn parse_path(reader: &mut PathReader, steps: &mut Vec<PathStep>) -> Option<()> 
                 let (is_large, is_clockwise) = (reader.flag()?, reader.flag()?);
                 let [dx, dy] = reader.numbers()?;
                 let to = (ox + dx, oy + dy);
-                arc(
-                    steps,
-                    (x, y),
-                    (rx, ry),
-                    angle,
-                    is_large,
-                    is_clockwise,
-                    to,
-                );
+                arc(steps, (x, y), (rx, ry), angle, is_large, is_clockwise, to);
                 (x, y) = to;
             }
             'Z' => {
@@ -495,10 +487,7 @@ mod tests {
             ]
         );
         // Numbers without anything between them, and a move that goes on as a line.
-        assert_eq!(
-            path("m1.5.5-1-1e0"),
-            [Move(1.5, 0.5), Line(0.5, -0.5)]
-        );
+        assert_eq!(path("m1.5.5-1-1e0"), [Move(1.5, 0.5), Line(0.5, -0.5)]);
         assert_eq!(
             path("M0 0c0 1 2 3 4 3s4 2 4 3"),
             [
@@ -520,7 +509,10 @@ mod tests {
     #[test]
     fn path_arcs() {
         // The circle of an icon in two halves: every curve ends on it.
-        for text in ["M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0z", "M3 12a9 9 0 1018 0a9 9 0 10-18 0z"] {
+        for text in [
+            "M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0z",
+            "M3 12a9 9 0 1018 0a9 9 0 10-18 0z",
+        ] {
             let steps = path(text);
             let curves: Vec<_> = steps
                 .iter()
@@ -553,7 +545,16 @@ mod tests {
 
     #[test]
     fn invalid_paths() {
-        for text in ["L1 1", "1 1", "M1", "M1 1 x", "M1 1L2", "M0 0a1 1 0 2 0 1 1", "M0 0z1 1", "é"] {
+        for text in [
+            "L1 1",
+            "1 1",
+            "M1",
+            "M1 1 x",
+            "M1 1L2",
+            "M0 0a1 1 0 2 0 1 1",
+            "M0 0z1 1",
+            "é",
+        ] {
             assert!(text.parse::<IconPath>().is_err(), "{text}");
         }
         assert!(Config::parse_mem("recent-windows { band { icon \"nope\"; }; }").is_err());

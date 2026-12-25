@@ -25,9 +25,7 @@ use crate::render_helpers::renderer::NiriRenderer;
 use crate::render_helpers::solid_color::{SolidColorBuffer, SolidColorRenderElement};
 use crate::render_helpers::texture::{TextureBuffer, TextureRenderElement};
 use crate::render_helpers::RenderCtx;
-use crate::utils::{
-    round_logical_in_physical, round_logical_in_physical_max1, with_toplevel_role,
-};
+use crate::utils::{round_logical_in_physical, round_logical_in_physical_max1, with_toplevel_role};
 use crate::window::Mapped;
 
 /// From a preview to the row with its title, and the height of that row.
@@ -236,7 +234,8 @@ impl BandElements {
             let color = text_color(config, is_active);
             let icon = draw_icon(path, color, scale);
             let icon = icon.and_then(|surface| upload(renderer, surface, scale));
-            let icon = icon.map_err(|err| warn!("error rendering an icon of the switcher: {err:?}"));
+            let icon =
+                icon.map_err(|err| warn!("error rendering an icon of the switcher: {err:?}"));
             *entry = (scale, icon.ok());
         }
         entry.1.clone()
@@ -258,8 +257,8 @@ impl BandElements {
                 let texture = draw_keys(config, scale);
                 let texture =
                     texture.and_then(|keys| upload(renderer.as_gles_renderer(), keys, scale));
-                let texture =
-                    texture.map_err(|err| warn!("error rendering the keys of the switcher: {err:?}"));
+                let texture = texture
+                    .map_err(|err| warn!("error rendering the keys of the switcher: {err:?}"));
                 *keys = Some((scale, texture.ok()));
             }
             if let Some((_, Some(texture))) = &*keys {
@@ -366,10 +365,7 @@ impl Thumbnail {
         line.update_config(line_config);
         line.set_thicken_corners(false);
         let size = preview_geo.size;
-        let inner = Size::from((
-            (size.w - width * 2.).max(0.),
-            (size.h - width * 2.).max(0.),
-        ));
+        let inner = Size::from(((size.w - width * 2.).max(0.), (size.h - width * 2.).max(0.)));
         line.update_render_elements(
             inner,
             true,

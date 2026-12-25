@@ -2588,6 +2588,8 @@ ends, not filled. All commands of path data work; other SVG elements have to be 
 - Previews are as high as `max-height`, or less for a window that would be drawn larger than
   `max-scale`, and at most half a screen wide. Lower ones are in the middle of the row. A row that does
   not fit on the screen scrolls, as upstream.
+- Previews are drawn with the filter of zoomed-out canvases ("Zoom-out quality"), so that small text in
+  them can be read.
 - The titles are cut at the width of their preview, with an ellipsis.
 - `Delete` closes the chosen window while the band is open, next to the keys that are bound to
   `close-window`. A bind of `Delete` to something that works in the switcher comes first.

@@ -296,3 +296,41 @@ fn the_pointer_chooses_by_preview_and_title() {
         assert_eq!(ui.pointer_motion(Point::from(pos)), None, "{pos:?}");
     }
 }
+
+#[test]
+fn a_row_that_fits_is_in_the_middle_and_a_longer_one_scrolls() {
+    let (mut f, id) = set_up(DESIGN);
+    // Seven more of 214 and 20 between them: 2 + 5 fit in 1920 - 40, 2 + 7 do not.
+    let open = |f: &mut Fixture, count: usize| {
+        for _ in 0..count {
+            let window = f.client(id).create_window();
+            let surface = window.surface.clone();
+            window.commit();
+            f.roundtrip(id);
+            let window = f.client(id).window(&surface);
+            window.attach_gray_buffer(WINDOW);
+            window.set_size(910, 1004);
+            window.ack_last_and_commit();
+            f.double_roundtrip(id);
+        }
+        settle(f);
+    };
+    // Where the first preview starts, by its line.
+    let first_x = |f: &mut Fixture, id: ClientId| {
+        key(f, id, LWIN, true);
+        key(f, id, TAB, true);
+        settle(f);
+        let picture = draw(f);
+        let x = (0..1920).find(|x| picture.at(*x, 500) == [0x2e; 3]);
+        key(f, id, TAB, false);
+        key(f, id, LWIN, false);
+        settle(f);
+        x.unwrap()
+    };
+    open(&mut f, 5);
+    let width = 7 * 214 + 6 * 20;
+    assert_eq!(first_x(&mut f, id), (1920 - width) / 2);
+    open(&mut f, 2);
+    // The first one is at the side with room for a part of a previous one.
+    assert_eq!(first_x(&mut f, id), 96 + 20);
+}
