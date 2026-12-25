@@ -776,6 +776,20 @@ fn tabs_floating_windows_and_fullscreen_have_their_places() {
     assert_abs_diff_eq!(fullscreen.size.h, 720. * zoom, epsilon = 1.);
     assert!(drawn(&layout, 5).loc.y >= 60. - 1.);
     assert!(room().area.contains(center(fullscreen)));
+
+    // There it has edges, and the light like any other. Not on the desktop.
+    let light = |layout: &Layout<TestWindow>| {
+        let alpha = tile(layout, 7).focus_frame().alpha(1.);
+        (lit(layout), alpha, monitor(layout, 1).beam.route())
+    };
+    let (ids, alpha, route) = light(&layout);
+    assert_eq!((ids, alpha), (vec![7], 1.));
+    assert_close(route.unwrap().end, fullscreen.loc - Point::from((0., 0.5)), 1.);
+    check_ops_on_layout(&mut layout, [Op::ToggleOverview]);
+    settle(&mut layout);
+    let (_, alpha, route) = light(&layout);
+    assert_eq!(alpha, 0.);
+    assert!(route.is_none());
 }
 
 #[test]

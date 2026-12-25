@@ -865,7 +865,7 @@ impl<W: LayoutElement> Monitor<W> {
         if ws.is_canvas() || ws.is_floating(&id) {
             return None;
         }
-        let anchor = ws.scrolling().beam_anchor_of(&id)?;
+        let anchor = ws.scrolling().beam_anchor_of(&id, self.overview_open)?;
         let first = ws.scrolling().rows_columns().into_iter().next()?;
         let place = self.rows.now().place(ws.id())?;
         let left = self.workspace_left_of_rows();
