@@ -13,6 +13,7 @@ mod ashd_focus_light; // ashd
 mod ashd_gestures; // ashd
 mod ashd_mru; // ashd
 mod ashd_overview; // ashd
+mod ashd_switcher_band; // ashd
 mod ashd_touch_pointer; // ashd
 mod ashd_touch_replay; // ashd
 mod binds;

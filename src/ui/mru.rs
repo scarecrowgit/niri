@@ -24,13 +24,16 @@ use smithay::output::Output;
 use smithay::utils::{Logical, Point, Rectangle, Scale, Size, Transform};
 
 use crate::animation::{Animation, Clock};
+use crate::layout::focus_frame::FocusFrame; // ashd
 use crate::layout::focus_ring::{FocusRing, FocusRingRenderElement};
+use crate::layout::title_bar::LabelTextures; // ashd
 use crate::layout::{Layout, LayoutElement as _, LayoutElementRenderElement};
 use crate::niri::Niri;
 use crate::niri_render_elements;
 use crate::render_helpers::border::BorderRenderElement;
 use crate::render_helpers::clipped_surface::ClippedSurfaceRenderElement;
 use crate::render_helpers::gradient_fade_texture::GradientFadeTextureRenderElement;
+use crate::render_helpers::light::LightRenderElement; // ashd
 use crate::render_helpers::offscreen::{OffscreenBuffer, OffscreenRenderElement};
 use crate::render_helpers::primary_gpu_texture::PrimaryGpuTextureRenderElement;
 use crate::render_helpers::renderer::NiriRenderer;
@@ -43,6 +46,9 @@ use crate::utils::{
 };
 use crate::window::mapped::MappedId;
 use crate::window::Mapped;
+
+mod band; // ashd
+use band::{BandElements, BandLayout};
 
 #[cfg(test)]
 mod tests;
@@ -123,6 +129,7 @@ niri_render_elements! {
         FocusRing = FocusRingRenderElement,
         Offscreen = OffscreenRenderElement,
         Thumbnail = RelocateRenderElement<RescaleRenderElement<ThumbnailRenderElement<R>>>,
+        Light = LightRenderElement, // ashd
     }
 }
 
@@ -169,6 +176,9 @@ struct Inner {
 
     /// Offscreen buffer for the closing fade animation on the main output.
     offscreen: OffscreenBuffer,
+
+    /// ashd: pictures of the band.
+    band: BandElements,
 }
 
 #[derive(Debug)]
@@ -227,10 +237,19 @@ struct Thumbnail {
     title_texture: RefCell<TitleTexture>,
     background: RefCell<FocusRing>,
     border: RefCell<FocusRing>,
+    /// ashd: in the band.
+    in_band: bool,
+    frame: RefCell<FocusFrame>,
+    band_title: LabelTextures,
 }
 
 impl Thumbnail {
-    fn from_mapped(mapped: &Mapped, clock: Clock, config: niri_config::MruPreviews) -> Self {
+    fn from_mapped(
+        mapped: &Mapped,
+        clock: Clock,
+        config: niri_config::MruPreviews,
+        band: &niri_config::switcher_band::SwitcherBand, // ashd
+    ) -> Self {
         let app_id = with_toplevel_role(mapped.toplevel(), |role| role.app_id.clone());
 
         let background = FocusRing::new(niri_config::FocusRing {
@@ -252,6 +271,10 @@ impl Thumbnail {
             on_current_workspace: false,
             app_id,
             size: mapped.size(),
+            // ashd
+            in_band: !band.off,
+            frame: RefCell::new(FocusFrame::new(band.frame.clone(), clock.clone())),
+            band_title: Default::default(),
             clock,
             config,
             open_animation: None,
@@ -263,12 +286,15 @@ impl Thumbnail {
     }
 
     fn are_animations_ongoing(&self) -> bool {
-        self.open_animation.is_some() || self.move_animation.is_some()
+        self.open_animation.is_some()
+            || self.move_animation.is_some()
+            || self.frame.borrow().are_animations_ongoing() // ashd
     }
 
     fn advance_animations(&mut self) {
         self.open_animation.take_if(|a| a.is_done());
         self.move_animation.take_if(|a| a.anim.is_done());
+        self.frame.get_mut().advance_animations(); // ashd
     }
 
     /// Animate thumbnail motion from given location.
@@ -309,6 +335,12 @@ impl Thumbnail {
         let max_height = f64::min(max_height, output_size.h * max_scale);
         let output_ratio = output_size.w / output_size.h;
         let max_width = max_height * output_ratio;
+        // ashd: in the band they are as high as each other, also the wide ones.
+        let max_width = if self.in_band {
+            f64::max(max_width, output_size.w / 2.)
+        } else {
+            max_width
+        };
 
         let size = self.size.to_f64();
         let min_scale = f64::min(1., PREVIEW_MIN_SIZE / f64::max(size.w, size.h));
@@ -345,6 +377,7 @@ impl Thumbnail {
         scale: f64,
         is_active: bool,
         bob_y: f64,
+        band: Option<(&BandElements, BandLayout)>, // ashd
         push: &mut dyn FnMut(WindowMruUiRenderElement<R>),
     ) {
         let _span = tracy_client::span!("Thumbnail::render");
@@ -447,12 +480,43 @@ impl Thumbnail {
             WindowMruUiRenderElement::Thumbnail(elem)
         };
 
+        // ashd: the frame and the line around the preview are over its edge.
+        if band.is_some() {
+            self.render_band_edge(
+                ctx.renderer,
+                &config.band,
+                Rectangle::new(preview_geo.loc + bob_offset, preview_geo.size),
+                scale,
+                is_active,
+                mapped.is_urgent(),
+                preview_alpha,
+                push,
+            );
+        }
+
         // FIXME: this could use mipmaps, for that it should be rendered through an offscreen.
         mapped.render_normal(ctx.r(), Point::new(0., 0.), s, preview_alpha, &mut |elem| {
             let elem = clip(elem);
             let elem = downscale(elem);
             push(elem)
         });
+
+        // ashd: and the rest looks different, too.
+        if let Some((elements, band)) = band {
+            self.render_band_title(
+                ctx.r(),
+                &config.band,
+                elements,
+                band,
+                mapped,
+                preview_geo,
+                scale,
+                is_active,
+                preview_alpha,
+                push,
+            );
+            return;
+        }
 
         let mut title_size = None;
         let title_texture = self.title_texture(ctx.as_gles().renderer, mapped, scale);
@@ -579,7 +643,9 @@ impl WindowMru {
             };
         };
 
-        let config = niri.config.borrow().recent_windows.previews;
+        let config = niri.config.borrow();
+        let band = &config.recent_windows.band; // ashd
+        let config = config.recent_windows.previews;
         let mut thumbnails = Vec::new();
         for (mon, ws_idx, ws) in niri.layout.workspaces() {
             // ashd: windows on hidden (scratchpad) workspaces are not in the switcher.
@@ -592,7 +658,8 @@ impl WindowMru {
             let on_current_workspace = on_current_output && mon.active_workspace_idx() == ws_idx;
 
             for mapped in ws.windows() {
-                let mut thumbnail = Thumbnail::from_mapped(mapped, niri.clock.clone(), config);
+                let mut thumbnail =
+                    Thumbnail::from_mapped(mapped, niri.clock.clone(), config, band);
                 thumbnail.on_current_output = on_current_output;
                 thumbnail.on_current_workspace = on_current_workspace;
                 thumbnails.push(thumbnail);
@@ -925,6 +992,20 @@ impl WindowMruUi {
         inner.update_config();
     }
 
+    /// ashd: the chosen window has a frame of light around it, so nothing else may have one.
+    pub fn has_light(&self) -> bool {
+        let config = self.config.borrow();
+        let band = &config.recent_windows.band;
+        if band.off || band.frame.off {
+            return false;
+        }
+        match &self.state {
+            UiState::Open(inner) => inner.is_fully_open(),
+            UiState::Closing { .. } => true,
+            UiState::Closed { .. } => false,
+        }
+    }
+
     pub fn is_open(&self) -> bool {
         matches!(self.state, UiState::Open { .. })
     }
@@ -948,6 +1029,7 @@ impl WindowMruUi {
             scope_panel: Default::default(),
             backdrop_buffers: Default::default(),
             offscreen: OffscreenBuffer::default(),
+            band: Default::default(), // ashd
         };
         inner.view_pos = ViewPos::Static(inner.compute_view_pos());
 
@@ -1125,7 +1207,13 @@ impl WindowMruUi {
         let mut buffers = inner.backdrop_buffers.borrow_mut();
         let buffer = buffers.entry(output.clone()).or_default();
         buffer.resize(output_size(output));
-        buffer.set_color(BACKDROP_COLOR);
+        // ashd: the band has a color of its own.
+        let config = self.config.borrow();
+        let band = &config.recent_windows.band;
+        buffer.set_color(match band.off {
+            true => BACKDROP_COLOR,
+            false => band.scrim_color.into(),
+        });
         let render_backdrop = |alpha| {
             SolidColorRenderElement::from_buffer(
                 buffer,
@@ -1264,9 +1352,15 @@ impl Inner {
     fn update_config(&mut self) {
         self.freeze_view = false;
 
-        let config = self.config.borrow().recent_windows.previews;
+        let config = self.config.borrow();
+        let band = &config.recent_windows.band; // ashd
+        self.band = Default::default(); // ashd
+        let config = config.recent_windows.previews;
         for thumbnail in &mut self.wmru.thumbnails {
             thumbnail.config = config;
+            // ashd
+            thumbnail.in_band = !band.off;
+            thumbnail.frame.get_mut().update_config(&band.frame);
         }
     }
 
@@ -1280,6 +1374,14 @@ impl Inner {
         self.view_pos.advance_animations();
         self.wmru.advance_animations();
 
+        // ashd: the light goes to the choice.
+        let is_shown = !self.config.borrow().recent_windows.band.off && self.is_fully_open();
+        let current_id = self.wmru.current_id;
+        for thumbnail in &mut self.wmru.thumbnails {
+            let is_current = Some(thumbnail.id) == current_id;
+            thumbnail.frame.get_mut().set_lit(is_current && is_shown);
+        }
+
         if !self.freeze_view {
             let new_view_pos = self.compute_view_pos();
             let delta = new_view_pos - self.view_pos.target();
@@ -1289,6 +1391,49 @@ impl Inner {
             }
             self.view_pos.offset(delta);
         }
+    }
+
+    /// ashd: where everything of the band is, if the switcher is one.
+    fn band_layout(&self) -> Option<BandLayout> {
+        let config = self.config.borrow();
+        let config = &config.recent_windows;
+        let scale = self.output.current_scale().fractional_scale();
+        let output_size = output_size(&self.output);
+        let previews = config.previews;
+        let height = f64::min(previews.max_height, output_size.h * previews.max_scale);
+        (!config.band.off).then(|| BandLayout::new(&config.band, output_size, height, scale))
+    }
+
+    /// ashd: gap between thumbnails; in the band there is nothing else between them.
+    fn gap(&self) -> f64 {
+        let config = self.config.borrow();
+        let band = &config.recent_windows.band;
+        if band.off {
+            GAP
+        } else {
+            band.gap
+        }
+    }
+
+    /// ashd: how much of the next window peeks from the side of the screen.
+    fn strut(&self) -> f64 {
+        match self.config.borrow().recent_windows.band.off {
+            true => STRUT,
+            false => band::STRUT,
+        }
+    }
+
+    /// ashd: from the end of a preview to the start of the next one.
+    fn stride(&self) -> f64 {
+        let scale = self.output.current_scale().fractional_scale();
+        let round = move |logical: f64| round_logical_in_physical(scale, logical);
+        let config = self.config.borrow();
+        let config = &config.recent_windows;
+        if !config.band.off {
+            return round(config.band.gap);
+        }
+        let padding = round(config.highlight.padding) + round(BORDER);
+        padding + round(GAP) + padding
     }
 
     fn is_fully_open(&self) -> bool {
@@ -1308,7 +1453,7 @@ impl Inner {
 
         let output_size = output_size(&self.output);
 
-        let working_x = STRUT + GAP;
+        let working_x = self.strut() + self.gap(); // ashd: split off
         let working_width = (output_size.w - working_x * 2.).max(0.);
 
         let mut current_geo = Rectangle::default();
@@ -1380,11 +1525,8 @@ impl Inner {
         if !removing_last_visible {
             let output_size = output_size(&self.output);
             let scale = self.output.current_scale().fractional_scale();
-            let round = move |logical: f64| round_logical_in_physical(scale, logical);
 
-            let padding = self.config.borrow().recent_windows.highlight.padding;
-            let padding = round(padding) + round(BORDER);
-            let gap = padding + round(GAP) + padding;
+            let gap = self.stride(); // ashd: split off
 
             let prev_size = self.wmru.thumbnails[idx].preview_size(output_size, scale);
             let delta = prev_size.w + gap;
@@ -1457,11 +1599,7 @@ impl Inner {
 
         let output_size = output_size(&self.output);
         let scale = self.output.current_scale().fractional_scale();
-        let round = move |logical: f64| round_logical_in_physical(scale, logical);
-
-        let padding = self.config.borrow().recent_windows.highlight.padding;
-        let padding = round(padding) + round(BORDER);
-        let gap = padding + round(GAP) + padding;
+        let gap = self.stride(); // ashd: split off
 
         let config = self.config.borrow().animations.window_movement.0;
 
@@ -1493,14 +1631,17 @@ impl Inner {
         let scale = self.output.current_scale().fractional_scale();
         let round = move |logical: f64| round_logical_in_physical(scale, logical);
 
-        let padding = self.config.borrow().recent_windows.highlight.padding;
-        let padding = round(padding) + round(BORDER);
-        let gap = padding + round(GAP) + padding;
+        let gap = self.stride(); // ashd: split off
 
+        let band = self.band_layout(); // ashd
         let mut x = 0.;
         self.wmru.thumbnails().map(move |thumbnail| {
             let size = thumbnail.preview_size(output_size, scale);
             let y = round((output_size.h - size.h) / 2.);
+            // ashd
+            let y = band.map_or(y, |band| {
+                band.previews + round((band.preview_height - size.h) / 2.)
+            });
 
             let loc = Point::new(x, y);
             x += size.w + gap;
@@ -1568,6 +1709,10 @@ impl Inner {
             self.scope_panel
                 .borrow_mut()
                 .get(ctx.as_gles().renderer, scale, self.wmru.scope);
+        // ashd: the band has no panel, except for saying that not all windows are there.
+        let band = self.band_layout();
+        let panel_texture =
+            panel_texture.filter(|_| band.is_none() || self.wmru.scope != MruScope::All);
         if let Some(texture) = panel_texture {
             let padding = round_logical_in_physical(scale, f64::from(PANEL_PADDING));
 
@@ -1601,7 +1746,25 @@ impl Inner {
             let config = &config.recent_windows;
 
             let is_active = Some(id) == current_id;
-            thumbnail.render(ctx.r(), config, mapped, geo, scale, is_active, bob_y, push);
+            let band = band.map(|band| (&self.band, band)); // ashd
+            thumbnail.render(
+                ctx.r(),
+                config,
+                mapped,
+                geo,
+                scale,
+                is_active,
+                bob_y,
+                band,
+                push,
+            );
+        }
+
+        // ashd
+        if let Some(band) = band {
+            let config = &config.recent_windows.band;
+            self.band
+                .render(ctx.renderer, config, band, output_size, scale, push);
         }
     }
 
@@ -1613,7 +1776,16 @@ impl Inner {
         let padding = Point::new(padding, padding);
         let title_gap = round(TITLE_GAP);
 
+        let band = self.band_layout(); // ashd
         for (thumbnail, mut geo) in self.thumbnails_in_view_static() {
+            // ashd
+            if let Some(band) = band {
+                if band.target(geo).contains(pos) {
+                    return Some(thumbnail.id);
+                }
+                continue;
+            }
+
             geo.loc -= padding;
             geo.size += padding.to_size().upscale(2.);
 
@@ -1927,6 +2099,26 @@ fn make_dynamic_opened_binds(config: &Config) -> Vec<Bind> {
         binds.entry(bind.key.trigger).or_default().push(Bind {
             action: BoundAction::Press(action),
             ..bind.clone()
+        });
+    }
+
+    // ashd: the key that the band names for it.
+    if !config.recent_windows.band.off {
+        let key = Key {
+            trigger: Trigger::Keysym(Keysym::Delete),
+            modifiers: Modifiers::empty(),
+        };
+        binds.entry(key.trigger).or_insert_with(|| {
+            vec![Bind {
+                key,
+                action: BoundAction::Press(Action::MruCloseCurrentWindow),
+                repeat: false,
+                pass_through: None,
+                cooldown: None,
+                allow_when_locked: false,
+                allow_inhibiting: false,
+                hotkey_overlay_title: None,
+            }]
         });
     }
 

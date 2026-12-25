@@ -44,6 +44,7 @@ pub mod layout;
 pub mod misc;
 pub mod output;
 pub mod recent_windows;
+pub mod switcher_band; // ashd
 pub mod utils;
 pub mod window_rule;
 pub mod workspace;
@@ -3304,6 +3305,141 @@ mod tests {
                 previews: MruPreviews {
                     max_height: 960.0,
                     max_scale: 0.5,
+                },
+                band: SwitcherBand {
+                    off: true,
+                    height: 400.0,
+                    padding: 40.0,
+                    gap: 20.0,
+                    background_color: Color {
+                        r: 0.039215688,
+                        g: 0.039215688,
+                        b: 0.039215688,
+                        a: 1.0,
+                    },
+                    line_color: Color {
+                        r: 0.18039216,
+                        g: 0.18039216,
+                        b: 0.18039216,
+                        a: 1.0,
+                    },
+                    line_width: 1.0,
+                    scrim_color: Color {
+                        r: 0.039215688,
+                        g: 0.039215688,
+                        b: 0.039215688,
+                        a: 0.65882355,
+                    },
+                    font: "sans",
+                    key_font: "monospace",
+                    text_color: Color {
+                        r: 0.5019608,
+                        g: 0.5019608,
+                        b: 0.5019608,
+                        a: 1.0,
+                    },
+                    active_text_color: Color {
+                        r: 1.0,
+                        g: 1.0,
+                        b: 1.0,
+                        a: 1.0,
+                    },
+                    icons: [],
+                    keys: [],
+                    frame: FocusFrame {
+                        off: true,
+                        width: 1.5,
+                        angle: 100.0,
+                        stops: [
+                            GradientStop {
+                                color: Color {
+                                    r: 0.60784316,
+                                    g: 0.5294118,
+                                    b: 0.9607843,
+                                    a: 1.0,
+                                },
+                                at: 0.0,
+                            },
+                            GradientStop {
+                                color: Color {
+                                    r: 0.35686275,
+                                    g: 0.6156863,
+                                    b: 1.0,
+                                    a: 1.0,
+                                },
+                                at: 0.26,
+                            },
+                            GradientStop {
+                                color: Color {
+                                    r: 0.30980393,
+                                    g: 0.81960785,
+                                    b: 0.70980394,
+                                    a: 1.0,
+                                },
+                                at: 0.5,
+                            },
+                            GradientStop {
+                                color: Color {
+                                    r: 0.9490196,
+                                    g: 0.75686276,
+                                    b: 0.30588236,
+                                    a: 1.0,
+                                },
+                                at: 0.75,
+                            },
+                            GradientStop {
+                                color: Color {
+                                    r: 1.0,
+                                    g: 0.41960785,
+                                    b: 0.35686275,
+                                    a: 1.0,
+                                },
+                                at: 1.0,
+                            },
+                        ],
+                        fade: (
+                            1.0,
+                            1.0,
+                        ),
+                        light_up: FrameLightUpAnim(
+                            Animation {
+                                off: false,
+                                kind: Easing(
+                                    EasingParams {
+                                        duration_ms: 520,
+                                        curve: CubicBezier(
+                                            0.16,
+                                            1.0,
+                                            0.3,
+                                            1.0,
+                                        ),
+                                    },
+                                ),
+                            },
+                        ),
+                        glow: FocusGlow {
+                            off: true,
+                            blur: 18.0,
+                            spread: 1.0,
+                            opacity: 0.3,
+                            light_up: GlowLightUpAnim(
+                                Animation {
+                                    off: false,
+                                    kind: Easing(
+                                        EasingParams {
+                                            duration_ms: 700,
+                                            curve: CubicBezier(
+                                                0.16,
+                                                1.0,
+                                                0.3,
+                                                1.0,
+                                            ),
+                                        },
+                                    ),
+                                },
+                            ),
+                        },
+                    },
                 },
                 binds: [
                     Bind {

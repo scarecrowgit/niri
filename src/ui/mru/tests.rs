@@ -18,6 +18,12 @@ fn create_thumbnail() -> Thumbnail {
         title_texture: Default::default(),
         background: RefCell::new(FocusRing::new(Default::default())),
         border: RefCell::new(FocusRing::new(Default::default())),
+        in_band: false,
+        frame: RefCell::new(FocusFrame::new(
+            Default::default(),
+            Clock::with_time(Duration::ZERO),
+        )),
+        band_title: Default::default(),
     }
 }
 

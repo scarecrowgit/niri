@@ -1,6 +1,7 @@
 use knuffel::errors::DecodeError;
 use smithay::input::keyboard::Keysym;
 
+use crate::switcher_band::{SwitcherBand, SwitcherBandPart}; // ashd
 use crate::utils::{expect_only_children, MergeWith};
 use crate::{Action, Bind, BoundAction, Color, FloatOrInt, Key, Modifiers, Trigger};
 
@@ -11,6 +12,8 @@ pub struct RecentWindows {
     pub open_delay_ms: u16,
     pub highlight: MruHighlight,
     pub previews: MruPreviews,
+    /// ashd: the switcher as a band across the screen.
+    pub band: SwitcherBand,
     pub binds: Vec<Bind>,
 }
 
@@ -22,6 +25,7 @@ impl Default for RecentWindows {
             open_delay_ms: 150,
             highlight: MruHighlight::default(),
             previews: MruPreviews::default(),
+            band: SwitcherBand::default(),
             binds: default_binds(),
         }
     }
@@ -41,6 +45,9 @@ pub struct RecentWindowsPart {
     pub highlight: Option<MruHighlightPart>,
     #[knuffel(child)]
     pub previews: Option<MruPreviewsPart>,
+    /// ashd
+    #[knuffel(child)]
+    pub band: Option<SwitcherBandPart>,
     #[knuffel(child)]
     pub binds: Option<MruBinds>,
 }
@@ -53,7 +60,7 @@ impl MergeWith<RecentWindowsPart> for RecentWindows {
         }
 
         merge_clone!((self, part), debounce_ms, open_delay_ms);
-        merge!((self, part), highlight, previews);
+        merge!((self, part), highlight, previews, band);
 
         if let Some(part) = &part.binds {
             // Remove existing binds matching any new bind.

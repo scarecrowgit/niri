@@ -313,6 +313,12 @@ impl<Id: PartialEq> Beam<Id> {
 use smithay::backend::renderer::utils::CommitCounter;
 
 impl<W: LayoutElement> Monitor<W> {
+    /// Opacity of the beam, for tests outside of the layout.
+    #[cfg(test)]
+    pub fn beam_opacity(&self) -> f64 {
+        self.beam.opacity()
+    }
+
     /// Updates the beam for the frame that is about to be drawn.
     pub(super) fn update_beam(&mut self, focus: BeamFocus) {
         let ws = self.active_workspace_ref();

@@ -586,7 +586,7 @@ pub fn title_bar_height_for(options: &Options, rules: &ResolvedWindowRules) -> f
     }
 }
 
-fn set_source(cr: &cairo::Context, color: Color) {
+pub fn set_source(cr: &cairo::Context, color: Color) {
     let [r, g, b, a] = color.to_array_unpremul();
     cr.set_source_rgba(r.into(), g.into(), b.into(), a.into());
 }
