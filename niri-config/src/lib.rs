@@ -2291,6 +2291,7 @@ mod tests {
                 },
                 create_workspaces_by_index: false,
                 fullscreen_workspaces: false,
+                share_width_up_to: 0,
             },
             prefer_no_csd: true,
             cursor: Cursor {

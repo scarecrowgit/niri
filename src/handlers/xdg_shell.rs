@@ -1198,7 +1198,7 @@ impl State {
             .as_deref()
             .and_then(|name| mon.map(|mon| mon.find_named_workspace(name)))
             .unwrap_or_else(|| {
-                mon.map(|mon| mon.active_workspace_ref())
+                mon.map(|mon| mon.new_window_workspace_ref()) // ashd
                     .or_else(|| self.niri.layout.active_workspace())
             });
 

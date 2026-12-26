@@ -150,6 +150,31 @@ mod tests {
     }
 
     #[test]
+    fn parse_share_width_up_to() {
+        assert_eq!(Config::parse_mem("").unwrap().layout.share_width_up_to, 0);
+
+        // Per output and per workspace as well.
+        let config = Config::parse_mem(
+            r#"
+            layout { share-width-up-to 2; }
+            output "eDP-1" { layout { share-width-up-to 3; }; }
+            workspace "a" { layout { share-width-up-to 0; }; }
+            "#,
+        )
+        .unwrap();
+        assert_eq!(config.layout.share_width_up_to, 2);
+        let part = config.outputs.0[0].layout.as_ref().unwrap();
+        assert_eq!(part.share_width_up_to, Some(3));
+        let part = &config.workspaces[0].layout.as_ref().unwrap().0;
+        assert_eq!(part.share_width_up_to, Some(0));
+
+        for wrong in ["-1", "0.5", "", "256"] {
+            let text = format!("layout {{ share-width-up-to {wrong}; }}");
+            assert!(Config::parse_mem(&text).is_err(), "{wrong}");
+        }
+    }
+
+    #[test]
     fn parse_create_workspaces_by_index() {
         let config = Config::parse_mem("").unwrap();
         assert!(!config.layout.create_workspaces_by_index);

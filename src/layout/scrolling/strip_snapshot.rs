@@ -22,6 +22,7 @@ pub struct SavedColumn<Id> {
     pub width: ColumnWidth,
     pub preset_width_idx: Option<usize>,
     pub is_full_width: bool,
+    pub shares_width: bool,
     pub display_mode: ColumnDisplay,
 }
 
@@ -75,6 +76,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
                 width: col.width,
                 preset_width_idx: col.preset_width_idx,
                 is_full_width: col.is_full_width,
+                shares_width: col.shares_width,
                 display_mode: col.display_mode,
             })
             .collect();
@@ -105,6 +107,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
             saved.width,
             saved.is_full_width,
         );
+        column.shares_width = saved.shares_width;
         for tile in tiles {
             let idx = column.tiles.len();
             column.add_tile_at(idx, tile);
@@ -175,7 +178,10 @@ impl<W: LayoutElement> ScrollingSpace<W> {
 
 impl<W: LayoutElement> Column<W> {
     /// Takes the tiles out of a column, top to bottom.
-    pub(in crate::layout) fn into_tiles(self) -> Vec<Tile<W>> {
+    pub(in crate::layout) fn into_tiles(mut self) -> Vec<Tile<W>> {
+        if let [tile] = &mut self.tiles[..] {
+            tile.keeps_width = !self.shares_width;
+        }
         self.tiles
     }
 

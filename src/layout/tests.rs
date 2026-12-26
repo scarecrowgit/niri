@@ -26,6 +26,7 @@ mod fullscreen_ws; // ashd
 mod mode_switch; // ashd
 mod overview; // ashd
 mod scratch; // ashd
+mod share_width; // ashd
 mod work_area; // ashd
 mod ws_by_index; // ashd
 
@@ -4434,6 +4435,7 @@ prop_compose! {
         empty_workspace_above_first in prop::option::of(any::<bool>().prop_map(Flag)),
         create_workspaces_by_index in prop::option::of(any::<bool>().prop_map(Flag)), // ashd
         fullscreen_workspaces in prop::option::of(any::<bool>().prop_map(Flag)), // ashd
+        share_width_up_to in prop::option::of(0..=4u8), // ashd
         default_workspace_mode in prop::option::of(arbitrary_workspace_mode()),
         title_bar in prop::option::of(arbitrary_title_bar()), // ashd
         work_area in prop::option::of(arbitrary_work_area()), // ashd
@@ -4456,6 +4458,7 @@ prop_compose! {
             empty_workspace_above_first,
             create_workspaces_by_index,
             fullscreen_workspaces,
+            share_width_up_to,
             focus_ring,
             border,
             shadow,

@@ -32,7 +32,7 @@
 use smithay::utils::{Logical, Point};
 
 use super::monitor::Monitor;
-use super::workspace::WorkspaceId;
+use super::workspace::{Workspace, WorkspaceId};
 use super::{ActivateWindow, Layout, LayoutElement, MonitorSet};
 use crate::layout::scrolling::ColumnId;
 
@@ -289,6 +289,18 @@ impl<W: LayoutElement> Monitor<W> {
         slot.window.as_ref()?;
         self.idx_of_ws(slot.origin)?;
         Some(slot.origin)
+    }
+
+    /// The workspace that a new window is going to open on, unless something else says so.
+    ///
+    /// Only for columns that share the screen: how wide it opens depends on the columns there.
+    pub fn new_window_workspace_ref(&self) -> &Workspace<W> {
+        let origin = self.fullscreen_redirect_new_window();
+        let origin = origin.and_then(|id| self.idx_of_ws(id));
+        let origin = origin.map(|idx| &self.workspaces[idx]);
+        origin
+            .filter(|ws| ws.scrolling().shared_width_of_new().is_some())
+            .unwrap_or_else(|| self.active_workspace_ref())
     }
 
     #[cfg(test)]

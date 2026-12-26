@@ -54,6 +54,7 @@ mod canvas_ext;
 mod client_scale_ext;
 // ashd: hidden (scratchpad) workspaces.
 mod scratch_ext;
+mod share_width_ext;
 // ashd: workspaces created for fullscreen windows.
 mod fullscreen_ext;
 // ashd: canvas plane grid and regions.
@@ -936,7 +937,11 @@ impl<W: LayoutElement> Workspace<W> {
             Some(Some(width)) => Some(width),
             Some(None) => None,
             None if is_floating => None,
-            None => self.options.layout.default_column_width,
+            // ashd: columns may share the screen.
+            None => match self.scrolling.shared_width_of_new() {
+                None => self.options.layout.default_column_width,
+                shared => shared,
+            },
         }
     }
 
@@ -1570,6 +1575,7 @@ impl<W: LayoutElement> Workspace<W> {
         } else {
             let mut removed = self.scrolling.remove_tile(&id, Transaction::new());
             removed.tile.stop_move_animations();
+            let shrinks_by = self.unshare_floating_size(&mut removed); // ashd
 
             // Come up with a default floating position close to the tile position.
             let stored_or_default = self.floating.stored_or_default_tile_pos(&removed.tile);
@@ -1581,7 +1587,8 @@ impl<W: LayoutElement> Workspace<W> {
                         Point::from((50., 50.))
                     };
                 let pos = render_pos + offset;
-                let size = removed.tile.tile_size();
+                let mut size = removed.tile.tile_size();
+                size.w -= shrinks_by; // ashd
                 let pos = self.floating.clamp_within_working_area(pos, size);
                 let pos = self.floating.logical_to_size_frac(pos);
                 removed.tile.floating_pos = Some(pos);

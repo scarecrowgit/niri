@@ -35,6 +35,7 @@ use crate::window::ResolvedWindowRules;
 mod beam_ext; // ashd
 mod rows_ext; // ashd
 pub use rows_ext::StripState; // ashd
+mod share_width; // ashd
 mod strip_snapshot;
 pub use strip_snapshot::{SavedColumn, StripArrangement};
 
@@ -57,6 +58,9 @@ pub struct ScrollingSpace<W: LayoutElement> {
     ///
     /// They are only drawn apart; insert positions go by where they really are.
     partings: Partings,
+
+    /// ashd: columns that share the width of the screen.
+    share: share_width::ShareWidth,
 
     /// Ongoing interactive resize.
     interactive_resize: Option<InteractiveResize<W>>,
@@ -206,6 +210,10 @@ pub struct Column<W: LayoutElement> {
     /// Whether this column is full-width.
     is_full_width: bool,
 
+    /// ashd: whether nobody chose the width of this column, so that it follows from how many
+    /// columns there are (with `share-width-up-to`).
+    shares_width: bool,
+
     /// Whether this column is going to be fullscreen.
     ///
     /// This is the compositor-side fullscreen state, so it changes immediately upon
@@ -344,6 +352,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
             data: Vec::new(),
             active_column_idx: 0,
             partings: Partings::default(), // ashd
+            share: Default::default(),     // ashd
             interactive_resize: None,
             view_offset: ViewOffset::Static(0.),
             activate_prev_column_on_removal: None,
@@ -377,6 +386,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         self.parent_area = parent_area;
         self.scale = scale;
         self.options = options;
+        self.share_widths(Transaction::new()); // ashd
 
         // Apply always-center and such right away.
         if !self.columns.is_empty() && !self.view_offset.is_gesture() {
@@ -391,6 +401,8 @@ impl<W: LayoutElement> ScrollingSpace<W> {
     }
 
     pub fn advance_animations(&mut self) {
+        self.advance_sharing(); // ashd
+
         if let ViewOffset::Animation(anim) = &self.view_offset {
             if anim.is_done() {
                 self.view_offset = ViewOffset::Static(anim.to());
@@ -435,6 +447,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
     pub fn are_animations_ongoing(&self) -> bool {
         self.view_offset.is_animation_ongoing()
             || self.partings.are_animations_ongoing() // ashd
+            || self.share.is_waiting() // ashd
             || self.columns.iter().any(Column::are_animations_ongoing)
             || !self.closing_windows.is_empty()
     }
@@ -604,6 +617,11 @@ impl<W: LayoutElement> ScrollingSpace<W> {
     }
 
     pub fn is_centering_focused_column(&self) -> bool {
+        // ashd: a strip that is shown whole stays where it is.
+        if self.shows_whole_strip() {
+            return false;
+        }
+
         self.options.layout.center_focused_column == CenterFocusedColumn::Always
             || (self.options.layout.always_center_single_column && self.columns.len() <= 1)
     }
@@ -689,6 +707,11 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         idx: usize,
         prev_idx: Option<usize>,
     ) -> f64 {
+        // ashd: a strip that fits on the screen is shown whole.
+        if self.shows_whole_strip() {
+            return self.whole_strip_view_offset(idx);
+        }
+
         if self.is_centering_focused_column() {
             return self.compute_new_view_offset_for_column_centered(target_x, idx);
         }
@@ -1058,6 +1081,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         if !was_empty && idx <= self.active_column_idx {
             self.active_column_idx += 1;
         }
+        self.share_widths(Transaction::new()); // ashd
 
         // Animate movement of other columns.
         let offset = self.column_x(idx + 1) - self.column_x(idx);
@@ -1089,6 +1113,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
             self.activate_column_with_anim_config(idx, anim_config);
             self.activate_prev_column_on_removal = prev_offset;
         }
+        self.show_whole_strip(anim_config); // ashd
     }
 
     pub fn remove_tile(&mut self, window: &W::Id, transaction: Transaction) -> RemovedTile<W> {
@@ -1112,7 +1137,8 @@ impl<W: LayoutElement> ScrollingSpace<W> {
     ) -> RemovedTile<W> {
         // If this is the only tile in the column, remove the whole column.
         if self.columns[column_idx].tiles.len() == 1 {
-            let mut column = self.remove_column_by_idx(column_idx, anim_config);
+            let mut column = self.remove_column_by_idx(column_idx, transaction, anim_config);
+            column.tiles[tile_idx].keeps_width = !column.shares_width; // ashd
             return RemovedTile {
                 tile: column.tiles.remove(tile_idx),
                 width: column.width,
@@ -1142,8 +1168,9 @@ impl<W: LayoutElement> ScrollingSpace<W> {
 
         let was_normal = column.sizing_mode().is_normal();
 
-        let tile = column.tiles.remove(tile_idx);
+        let mut tile = column.tiles.remove(tile_idx);
         column.data.remove(tile_idx);
+        tile.keeps_width = false; // ashd: that was the width of the column
 
         // If an active column became non-fullscreen after removing the tile, clear the stored
         // unfullscreen offset.
@@ -1218,12 +1245,13 @@ impl<W: LayoutElement> ScrollingSpace<W> {
             return None;
         }
 
-        Some(self.remove_column_by_idx(self.active_column_idx, None))
+        Some(self.remove_column_by_idx(self.active_column_idx, Transaction::new(), None))
     }
 
     pub fn remove_column_by_idx(
         &mut self,
         column_idx: usize,
+        transaction: Transaction, // ashd: the others may resize
         anim_config: Option<niri_config::Animation>,
     ) -> Column<W> {
         // Animate movement of the other columns.
@@ -1267,6 +1295,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         if self.columns.is_empty() {
             return column;
         }
+        self.share_widths(transaction); // ashd
 
         let view_config = anim_config.unwrap_or(self.options.animations.horizontal_view_movement.0);
 
@@ -1304,6 +1333,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
                 view_config,
             );
         }
+        self.show_whole_strip(anim_config); // ashd
 
         column
     }
@@ -1342,8 +1372,13 @@ impl<W: LayoutElement> ScrollingSpace<W> {
 
         // Move other columns in tandem with resizing.
         let ongoing_resize_anim = column.tiles[tile_idx].resize_animation().is_some();
+        // ashd: a strip that is shown whole stays at its left edge, wherever the active column is.
+        let is_whole = self.shows_whole_strip();
+        if is_whole && self.active_column_idx > col_idx {
+            self.view_offset.offset(offset);
+        }
         if offset != 0. {
-            if self.active_column_idx <= col_idx {
+            if is_whole || self.active_column_idx <= col_idx {
                 for col in &mut self.columns[col_idx + 1..] {
                     // If there's a resize animation on the tile (that may have just started in
                     // column.update_window()), then the apparent size change is smooth with no
@@ -1467,6 +1502,13 @@ impl<W: LayoutElement> ScrollingSpace<W> {
                 // resizing windows not look janky.
                 self.animate_view_offset_to_column_with_config(None, col_idx, None, config);
             }
+        } else if offset != 0. {
+            // ashd
+            self.update_view_after_resize(if ongoing_resize_anim {
+                self.options.animations.window_resize.anim
+            } else {
+                self.options.animations.horizontal_view_movement.0
+            });
         }
     }
 
@@ -2128,6 +2170,9 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         let source_tile_idx = self.columns[source_column_idx].active_tile_idx;
         let target_tile_idx = self.columns[target_column_idx].active_tile_idx;
         let source_column_drained = self.columns[source_column_idx].tiles.len() == 1;
+        // ashd: there are as many columns after this, and the drained one comes back as it was.
+        self.pause_sharing();
+        let source_shares_width = self.columns[source_column_idx].shares_width;
 
         // capture the original positions of the tiles
         let (mut source_pt, mut target_pt) = (
@@ -2168,7 +2213,8 @@ impl<W: LayoutElement> ScrollingSpace<W> {
             );
 
             let RemovedTile {
-                tile: target_tile, ..
+                tile: mut target_tile,
+                ..
             } = self.remove_tile_by_idx(
                 adjusted_target_column_idx,
                 target_tile_idx + 1,
@@ -2176,6 +2222,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
                 None,
             );
 
+            target_tile.keeps_width = !source_shares_width; // ashd
             if source_column_drained {
                 // recreate the drained column with only the target tile
                 self.add_tile(
@@ -2196,6 +2243,8 @@ impl<W: LayoutElement> ScrollingSpace<W> {
                 );
             }
         }
+
+        self.resume_sharing(); // ashd
 
         // update the active tile in the modified columns
         self.columns[source_column_idx].active_tile_idx = source_tile_idx;
@@ -2988,6 +3037,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         col.width = ColumnWidth::Fixed(active_width + available_width);
         col.preset_width_idx = None;
         col.is_full_width = false;
+        col.shares_width = false; // ashd
         col.update_tile_sizes(true);
 
         // Put the leftmost window into the view.
@@ -3411,7 +3461,13 @@ impl<W: LayoutElement> ScrollingSpace<W> {
 
         let mut snapping_points = Vec::new();
 
-        if self.is_centering_focused_column() {
+        if self.shows_whole_strip() {
+            // ashd: there is nowhere to go.
+            snapping_points.push(Snap {
+                view_pos: self.whole_strip_view_offset(0),
+                col_idx: 0,
+            });
+        } else if self.is_centering_focused_column() {
             let mut col_x = 0.;
             for (col_idx, col) in self.columns.iter().enumerate() {
                 let col_w = col.width();
@@ -3974,6 +4030,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
                 data2.update(column);
                 assert_eq!(data, &data2, "column data must be up to date");
             }
+            self.verify_shared_widths(); // ashd
 
             let col = &self.columns[self.active_column_idx];
 
@@ -4165,6 +4222,8 @@ impl<W: LayoutElement> Column<W> {
             .iter()
             .position(|preset| width == ColumnWidth::from(*preset));
 
+        let shares_width = !tile.keeps_width; // ashd
+
         let mut rv = Self {
             tiles: vec![],
             data: vec![],
@@ -4172,6 +4231,7 @@ impl<W: LayoutElement> Column<W> {
             width,
             preset_width_idx,
             is_full_width,
+            shares_width,
             is_pending_maximized: false,
             is_pending_fullscreen: false,
             display_mode,
@@ -5210,6 +5270,7 @@ impl<W: LayoutElement> Column<W> {
         };
 
         self.width = width;
+        self.shares_width = false; // ashd
         self.preset_width_idx = None;
         self.is_full_width = false;
         self.is_pending_maximized = false;

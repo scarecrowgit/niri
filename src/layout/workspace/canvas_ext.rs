@@ -254,7 +254,8 @@ impl<W: LayoutElement> Workspace<W> {
             }
         }
 
-        // Tiled windows go onto the plane.
+        // Tiled windows go onto the plane, each in the width that it has now.
+        self.scrolling.pause_sharing();
         for (id, pos, is_normal) in tiled {
             if !is_normal {
                 // Fullscreen and maximized windows stay where they are, but return to the canvas
@@ -386,8 +387,10 @@ impl<W: LayoutElement> Workspace<W> {
     fn exit_canvas(&mut self) {
         let Some(strip) = self.canvas.strip.take() else {
             self.canvas.mode = WorkspaceMode::Strip;
+            self.scrolling.resume_sharing();
             return;
         };
+        self.scrolling.pause_sharing();
 
         let active_id = self.active_window().map(|win| win.id().clone());
         let current = self.canvas.view.current();
@@ -504,6 +507,7 @@ impl<W: LayoutElement> Workspace<W> {
             self.floating_is_active = FloatingActive::Yes;
         }
         self.canvas_fix_floating_active();
+        self.scrolling.resume_sharing();
 
         // One transition: the strip is drawn zoomed from the canvas zoom to 1 around `anchor`
         // while the windows move from where the canvas drew them along the same curve, so the

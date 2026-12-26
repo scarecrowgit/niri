@@ -43,6 +43,9 @@ pub struct Layout {
     pub create_workspaces_by_index: bool,
     /// ashd: a fullscreen window gets a workspace of its own, right after the one it came from.
     pub fullscreen_workspaces: bool,
+    /// ashd: up to this many columns of a strip fill the screen together, all of one width; with
+    /// more of them each has the width that it would have with this many. 0 is off.
+    pub share_width_up_to: u8,
 }
 
 impl Default for Layout {
@@ -80,6 +83,7 @@ impl Default for Layout {
             focus_beam: FocusBeam::default(),
             create_workspaces_by_index: false,
             fullscreen_workspaces: false,
+            share_width_up_to: 0,
         }
     }
 }
@@ -118,6 +122,7 @@ impl MergeWith<LayoutPart> for Layout {
             background_color,
             fullscreen_backdrop_color,
             default_workspace_mode,
+            share_width_up_to, // ashd
         );
 
         if let Some(x) = part.default_column_width {
@@ -191,6 +196,9 @@ pub struct LayoutPart {
     // ashd: a workspace per fullscreen window.
     #[knuffel(child)]
     pub fullscreen_workspaces: Option<Flag>,
+    // ashd: columns that share the width of the screen.
+    #[knuffel(child, unwrap(argument))]
+    pub share_width_up_to: Option<u8>,
 }
 
 #[derive(knuffel::Decode, Debug, Clone, Copy, PartialEq)]

@@ -90,6 +90,10 @@ pub struct Tile<W: LayoutElement> {
     /// the window starts out in the tiling layout.
     pub(super) floating_pos: Option<Point<f64, SizeFrac>>,
 
+    /// ashd: the width of the column that the tile was alone in, or is going to be, was chosen by
+    /// the user or by a window rule. Goes with it to other workspaces, see `share-width-up-to`.
+    pub(super) keeps_width: bool,
+
     /// ashd: exact canvas plane position to restore when the tile re-enters the canvas of the
     /// workspace it is on (e.g. after fullscreen). Cleared when the tile leaves its workspace.
     /// ashd: the tile is drawn scaled by this (→ 1) while it changes between a zoomed canvas
@@ -224,6 +228,7 @@ impl<W: LayoutElement> Tile<W> {
         let shadow_config = options.layout.shadow.merged_with(&rules.shadow);
         let sizing_mode = window.sizing_mode();
         let fullscreen_backdrop_color = options.layout.fullscreen_backdrop_color;
+        let keeps_width = rules.default_width.is_some(); // ashd
         // ashd: title strip.
         let mut title_bar = TitleBar::new(&options.layout.title_bar, rules.title_bar, scale);
         title_bar.update_config(
@@ -246,6 +251,7 @@ impl<W: LayoutElement> Tile<W> {
             floating_window_size: None,
             floating_pos: None,
             canvas_plane_pos: None,
+            keeps_width, // ashd
             zoom_transition: None, // ashd
             scratch_origin: None,  // ashd
             floating_preset_width_idx: None,
