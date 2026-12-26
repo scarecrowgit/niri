@@ -23,7 +23,9 @@ impl<W: LayoutElement> Workspace<W> {
 
         let window = tile.window();
         let default = self.options.layout.default_column_width;
-        let width = self.scrolling.new_window_size(default, None, window.rules());
+        let width = self
+            .scrolling
+            .new_window_size(default, None, window.rules());
         if width.w == 0 {
             // The window is to choose, as it is.
             return 0.;

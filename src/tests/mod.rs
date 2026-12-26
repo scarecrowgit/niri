@@ -15,6 +15,7 @@ mod ashd_hot_corner; // ashd
 mod ashd_mru; // ashd
 mod ashd_overview; // ashd
 mod ashd_rows; // ashd
+mod ashd_share_width; // ashd
 mod ashd_switcher_band; // ashd
 mod ashd_together; // ashd
 mod ashd_touch_pointer; // ashd

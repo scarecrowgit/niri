@@ -196,10 +196,7 @@ fn nothing_jumps_when_the_second_opens() {
             last = now;
         }
         settle(&mut layout);
-        assert_columns(
-            &layout,
-            &[(1, GAP, share(0.5)), (2, second(), share(0.5))],
-        );
+        assert_columns(&layout, &[(1, GAP, share(0.5)), (2, second(), share(0.5))]);
     }
 }
 
@@ -226,10 +223,7 @@ fn a_stuck_window_does_not_hide_the_new_one() {
     assert!(!layout.are_animations_ongoing(None));
     // And when it answers at last, everything is as it should be.
     settle(&mut layout);
-    assert_columns(
-        &layout,
-        &[(1, GAP, share(0.5)), (2, second(), share(0.5))],
-    );
+    assert_columns(&layout, &[(1, GAP, share(0.5)), (2, second(), share(0.5))]);
 
     // One that does not take the width it is asked for.
     let mut layout = with(2, 1);
@@ -246,11 +240,7 @@ fn more_columns_scroll() {
     let mut layout = with(2, 3);
     let half = share(0.5);
     let step = half + GAP;
-    let at_the_end = [
-        (1, GAP - step, half),
-        (2, GAP, half),
-        (3, second(), half),
-    ];
+    let at_the_end = [(1, GAP - step, half), (2, GAP, half), (3, second(), half)];
     assert_columns(&layout, &at_the_end);
     // Nobody is asked for another size by a fourth.
     let sizes = |layout: &Layout<TestWindow>| -> Vec<_> {
@@ -265,7 +255,11 @@ fn more_columns_scroll() {
     run(&mut layout, Op::FocusColumnFirst);
     assert_columns(
         &layout,
-        &[(1, GAP, half), (2, second(), half), (3, second() + step, half)],
+        &[
+            (1, GAP, half),
+            (2, second(), half),
+            (3, second() + step, half),
+        ],
     );
 }
 
@@ -391,16 +385,16 @@ fn chosen_widths_stay() {
     );
     settle(&mut layout);
     let narrow = half - 100.;
-    assert_columns(
-        &layout,
-        &[(1, GAP, narrow), (2, 2. * GAP + narrow, half)],
-    );
+    assert_columns(&layout, &[(1, GAP, narrow), (2, 2. * GAP + narrow, half)]);
     run(&mut layout, Op::CloseWindow(2));
     assert_columns(&layout, &[(1, GAP, narrow)]);
 
     // By letting it take what is left.
     let mut layout = with(2, 2);
-    run(&mut layout, Op::SetColumnWidth(SizeChange::SetProportion(25.)));
+    run(
+        &mut layout,
+        Op::SetColumnWidth(SizeChange::SetProportion(25.)),
+    );
     run(&mut layout, Op::FocusColumnLeft);
     run(&mut layout, Op::ExpandColumnToAvailableWidth);
     let rest = share(0.75);
@@ -465,7 +459,10 @@ fn maximized_columns_share_again_afterwards() {
     assert_eq!(widths(&layout), [half, half]);
 
     // A chosen width comes back.
-    run(&mut layout, Op::SetColumnWidth(SizeChange::SetProportion(25.)));
+    run(
+        &mut layout,
+        Op::SetColumnWidth(SizeChange::SetProportion(25.)),
+    );
     run(&mut layout, Op::MaximizeColumn);
     run(&mut layout, Op::MaximizeColumn);
     assert_eq!(widths(&layout), [half, share(0.25)]);
@@ -545,7 +542,10 @@ fn columns_of_several_windows_count_once() {
     run(&mut layout, Op::ToggleColumnTabbedDisplay);
     // A window that leaves a column shares, whatever the width of the column was.
     run(&mut layout, Op::CloseWindow(1));
-    run(&mut layout, Op::SetColumnWidth(SizeChange::SetProportion(25.)));
+    run(
+        &mut layout,
+        Op::SetColumnWidth(SizeChange::SetProportion(25.)),
+    );
     run(&mut layout, Op::ExpelWindowFromColumn);
     let narrow = share(0.25);
     assert_columns(&layout, &[(2, GAP, narrow), (3, 2. * GAP + narrow, half)]);
@@ -557,7 +557,10 @@ fn swapped_windows_leave_the_widths() {
     let mut layout = with(2, 3);
     run(&mut layout, Op::ConsumeOrExpelWindowLeft { id: None });
     run(&mut layout, Op::FocusColumnLeft);
-    run(&mut layout, Op::SetColumnWidth(SizeChange::SetProportion(25.)));
+    run(
+        &mut layout,
+        Op::SetColumnWidth(SizeChange::SetProportion(25.)),
+    );
     run(
         &mut layout,
         Op::SwapWindowInDirection(ScrollDirection::Right),
@@ -592,7 +595,10 @@ fn canvas_keeps_the_sizes_and_the_strip_comes_back() {
     assert_columns(&layout, &[(2, GAP, share(1.))]);
 
     // And a chosen width is still there.
-    run(&mut layout, Op::SetColumnWidth(SizeChange::SetProportion(25.)));
+    run(
+        &mut layout,
+        Op::SetColumnWidth(SizeChange::SetProportion(25.)),
+    );
     run(&mut layout, Op::ToggleWorkspaceMode);
     run(&mut layout, Op::ToggleWorkspaceMode);
     assert_columns(&layout, &[(2, GAP, share(0.25))]);
@@ -618,7 +624,10 @@ fn a_shared_window_floats_in_the_default_width() {
     }
 
     let mut layout = with(2, 1);
-    run(&mut layout, Op::SetColumnWidth(SizeChange::SetProportion(75.)));
+    run(
+        &mut layout,
+        Op::SetColumnWidth(SizeChange::SetProportion(75.)),
+    );
     run(&mut layout, Op::ToggleWindowFloating { id: None });
     let ws = layout.active_workspace().unwrap();
     let tile = ws.floating().tiles().next().unwrap();

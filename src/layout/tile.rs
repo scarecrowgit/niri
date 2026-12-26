@@ -228,7 +228,6 @@ impl<W: LayoutElement> Tile<W> {
         let shadow_config = options.layout.shadow.merged_with(&rules.shadow);
         let sizing_mode = window.sizing_mode();
         let fullscreen_backdrop_color = options.layout.fullscreen_backdrop_color;
-        let keeps_width = rules.default_width.is_some(); // ashd
         // ashd: title strip.
         let mut title_bar = TitleBar::new(&options.layout.title_bar, rules.title_bar, scale);
         title_bar.update_config(
@@ -237,6 +236,8 @@ impl<W: LayoutElement> Tile<W> {
             scale,
             options.canvas_tile_zoom,
         );
+
+        let keeps_width = rules.default_width.is_some(); // ashd
 
         Self {
             window,
@@ -251,7 +252,7 @@ impl<W: LayoutElement> Tile<W> {
             floating_window_size: None,
             floating_pos: None,
             canvas_plane_pos: None,
-            keeps_width, // ashd
+            keeps_width,           // ashd
             zoom_transition: None, // ashd
             scratch_origin: None,  // ashd
             floating_preset_width_idx: None,

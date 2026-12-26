@@ -1280,6 +1280,81 @@ one window a quick Super+Tab then has nothing to switch to. Configs should give 
 explicit `scope="all"` (the ashd NixOS config does); the test shows both behaviours.
 
 
+## Columns that share the screen
+
+Opt-in layout option (off by default, and then nothing here applies):
+
+```kdl
+layout {
+    share-width-up-to 2      // 0 is off, which is the default; up to 255
+}
+```
+
+While a strip has at most this many columns (N) they are of one width and fill the working area together: one
+is full, two are halves. With more of them each has a N-th, and the strip scrolls as always. A regular layout
+option, so it merges per output and per named workspace. `default-column-width` counts only where columns do
+not share. Module docs: `src/layout/scrolling/share_width.rs`.
+
+- **A new window** is asked for its share before it is there, counted with the columns of the workspace that it
+  is going to open on. The others are asked for theirs when it is there, and go there with `window-resize`.
+- **Fewer columns** share again: after a close, a move elsewhere, a consume into another column, the start of
+  a drag with the pointer.
+- **Full** is what `proportion 1.0` is, with gaps and struts. The window is not maximized and is not told so.
+- **A chosen width stays**, and the column still counts: preset switches, `set-column-width`,
+  `set-window-width`, a dragged edge, `expand-column-to-available-width`, and `default-column-width` in a
+  window rule (an empty one too). It stays with a window that is alone in its column on other workspaces and
+  outputs, in fullscreen and on a canvas. Only a new window shares again, or one that left a column of several.
+- **`maximize-column`** and the `open-maximized` rule are for the time being: the rule leaves the column alone, and
+  after it is toggled off it shares, in the width for the columns that there are then, or has its chosen width
+  back. The same goes for fullscreen and `maximize-window-to-edges`. They count as columns.
+- **Columns of several windows**, tabbed ones as well, are one column. A window that leaves such a column shares,
+  whatever the width of that column was: nobody chose one for the new column.
+- **`min-width` and `max-width`** come first, of clients and of rules, as for any proportion. Columns that do not
+  fit on the screen because of it scroll.
+- **Floating windows** are not columns. One that shared and becomes floating gets the default column width, not
+  its share; back in the strip it shares.
+- **Canvas**: windows have the sizes that they always have there. A strip that comes back from it has its chosen
+  widths, and the other columns share for how many there are now.
+- **`fullscreen-workspaces`**: a window that goes fullscreen leaves its workspace, so the others there share
+  again, and once more when it comes back.
+- Hidden workspaces share like all others; a window that comes out of one shares where it goes to. The overview,
+  in rows or not, shows the widths that there are.
+- A changed config applies at once. Turned off, columns keep the width they have.
+
+### The view
+
+A strip that fits on the screen is shown whole, from the left gap on, also after a column went from its middle or
+its start; a swipe only changes the focus then. This goes before `center-focused-column "always"` for up to N columns;
+with more of them it centers as always. `"never"` and `"on-overflow"` show any strip whole that fits.
+`always-center-single-column` still centers a single column with a chosen width. `center-column` works until
+something else moves the view.
+
+Clients need a moment to take their width. Until then, for 300 ms at most, the view goes by the widths that
+they were asked for: the new window waits at the right edge of the first one and comes in as that shrinks, and
+the view does not go there and back. When the first of two is closed the other one grows to the left, its right
+edge does not move. If a window does not answer in time, the view goes to the focused one as always, and back
+when it does.
+
+### Limitations
+
+- Two windows that start at the same moment are both asked for the share of the first one; one is resized right after it
+  opened. The same goes for a child of a window on a workspace that is not shown.
+- A window dragged with the pointer and made floating on the way keeps the width that it has.
+- There is no action that makes a column with a chosen width share again.
+
+### Files
+
+| File | Change |
+| --- | --- |
+| `src/layout/scrolling/share_width.rs` (new) | widths, whether a strip is shown whole, the wait for clients |
+| `src/layout/workspace/share_width_ext.rs` (new) | the size of a window that becomes floating |
+| `src/layout/scrolling.rs` | `Column::shares_width`; calls where columns come, go and are resized; where the view goes |
+| `src/layout/scrolling/strip_snapshot.rs`, `src/layout/workspace/canvas_ext.rs` | canvas and back: no sharing in between |
+| `src/layout/tile.rs` | `keeps_width`: goes with a window from strip to strip |
+| `src/layout/{workspace,fullscreen_ws}.rs`, `src/handlers/xdg_shell.rs` | the width of a new window |
+| `niri-config/src/{layout,workspace,lib}.rs` | the option, parse test, parse snapshot |
+| `src/layout/tests/share_width.rs`, `src/tests/ashd_share_width.rs` (new), `src/layout/tests.rs` | tests (`cargo test share_width`); the option in the randomized tests |
+
 ## Fullscreen workspaces
 
 Opt-in layout option (off by default; merges per output, rejected per workspace):
