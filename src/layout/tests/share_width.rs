@@ -623,6 +623,11 @@ fn a_shared_window_floats_in_the_default_width() {
         assert_eq!(widths, vec![share(1. / windows as f64); windows]);
     }
 
+    // One that is fullscreen has no size to go by.
+    let mut layout = with(2, 1);
+    run(&mut layout, Op::FullscreenWindow(1));
+    run(&mut layout, Op::ToggleWindowFloating { id: None });
+
     let mut layout = with(2, 1);
     run(
         &mut layout,

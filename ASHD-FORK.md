@@ -1311,8 +1311,8 @@ not share. Module docs: `src/layout/scrolling/share_width.rs`.
   whatever the width of that column was: nobody chose one for the new column.
 - **`min-width` and `max-width`** come first, of clients and of rules, as for any proportion. Columns that do not
   fit on the screen because of it scroll.
-- **Floating windows** are not columns. One that shared and becomes floating gets the default column width, not
-  its share; back in the strip it shares.
+- **Floating windows** are not columns. One that shared and becomes floating is not wider than
+  `default-column-width`, however wide its share was; back in the strip it shares.
 - **Canvas**: windows have the sizes that they always have there. A strip that comes back from it has its chosen
   widths, and the other columns share for how many there are now.
 - **`fullscreen-workspaces`**: a window that goes fullscreen leaves its workspace, so the others there share
