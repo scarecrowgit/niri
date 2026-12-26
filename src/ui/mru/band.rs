@@ -8,9 +8,9 @@ use std::collections::HashMap;
 
 use anyhow::ensure;
 use niri_config::switcher_band::{BandKey, IconPath, PathStep, SwitcherBand};
-use niri_config::{Color, CornerRadius};
+use niri_config::{Color, CornerRadius, IconStroke};
 use pango::FontDescription;
-use pangocairo::cairo::{self, ImageSurface, LineCap, LineJoin};
+use pangocairo::cairo::{self, ImageSurface};
 use smithay::backend::allocator::Fourcc;
 use smithay::backend::renderer::element::Kind;
 use smithay::backend::renderer::gles::GlesRenderer;
@@ -20,6 +20,7 @@ use super::{MruTexture, Thumbnail, WindowMruUiRenderElement};
 use crate::layout::focus_frame::FramedTile;
 use crate::layout::title_bar::{set_source, LabelStyle};
 use crate::layout::LayoutElement as _;
+use crate::render_helpers::caption::set_icon_stroke;
 use crate::render_helpers::primary_gpu_texture::PrimaryGpuTextureRenderElement;
 use crate::render_helpers::renderer::NiriRenderer;
 use crate::render_helpers::solid_color::{SolidColorBuffer, SolidColorRenderElement};
@@ -43,7 +44,6 @@ const ICON_STROKE: f64 = 1.6;
 const KEYS_BOTTOM: f64 = 48.;
 const KEY_SIZE: f64 = 11.;
 const KEY_PADDING: f64 = 7.;
-const KEY_RADIUS: f64 = 5.;
 const KEY_GAP: f64 = 6.;
 /// More than the gap after what a key does.
 const KEY_LABEL_MARGIN: f64 = 12.;
@@ -117,7 +117,12 @@ fn upload(
     Ok(buffer)
 }
 
-fn draw_icon(path: &IconPath, color: Color, scale: f64) -> anyhow::Result<ImageSurface> {
+fn draw_icon(
+    path: &IconPath,
+    stroke: IconStroke,
+    color: Color,
+    scale: f64,
+) -> anyhow::Result<ImageSurface> {
     let size = (ICON_SIZE * scale).ceil() as i32;
     let surface = ImageSurface::create(cairo::Format::ARgb32, size, size)?;
     let cr = cairo::Context::new(&surface)?;
@@ -131,8 +136,7 @@ fn draw_icon(path: &IconPath, color: Color, scale: f64) -> anyhow::Result<ImageS
         }
     }
     cr.set_line_width(ICON_STROKE);
-    cr.set_line_cap(LineCap::Round);
-    cr.set_line_join(LineJoin::Round);
+    set_icon_stroke(&cr, stroke);
     set_source(&cr, color);
     cr.stroke()?;
     drop(cr);
@@ -185,14 +189,19 @@ fn draw_keys(config: &SwitcherBand, scale: f64) -> anyhow::Result<ImageSurface> 
             text_x += ((width - f64::from(w)) / 2.).round();
             let (x0, y0) = (x + line / 2., line / 2.);
             let (x1, y1) = (x + width - line / 2., height - line / 2.);
-            let r = KEY_RADIUS * scale - line / 2.;
-            let quarter = std::f64::consts::FRAC_PI_2;
-            cr.new_sub_path();
-            cr.arc(x1 - r, y0 + r, r, -quarter, 0.);
-            cr.arc(x1 - r, y1 - r, r, 0., quarter);
-            cr.arc(x0 + r, y1 - r, r, quarter, quarter * 2.);
-            cr.arc(x0 + r, y0 + r, r, quarter * 2., quarter * 3.);
-            cr.close_path();
+            // Of the middle of the line. A key is never narrower than it is high.
+            let r = (config.key_radius * scale - line / 2.).min((y1 - y0) / 2.);
+            if r > 0. {
+                let quarter = std::f64::consts::FRAC_PI_2;
+                cr.new_sub_path();
+                cr.arc(x1 - r, y0 + r, r, -quarter, 0.);
+                cr.arc(x1 - r, y1 - r, r, 0., quarter);
+                cr.arc(x0 + r, y1 - r, r, quarter, quarter * 2.);
+                cr.arc(x0 + r, y0 + r, r, quarter * 2., quarter * 3.);
+                cr.close_path();
+            } else {
+                cr.rectangle(x0, y0, x1 - x0, y1 - y0);
+            }
             cr.set_line_width(line);
             set_source(&cr, config.line_color);
             cr.stroke()?;
@@ -226,13 +235,13 @@ impl BandElements {
         is_active: bool,
         scale: f64,
     ) -> Option<MruTexture> {
-        let path = config.icon(app_id)?;
+        let (path, stroke) = config.icon(app_id)?;
         let mut icons = self.icons.borrow_mut();
         let key = (app_id.map(str::to_owned), is_active);
         let entry = icons.entry(key).or_insert((0., None));
         if entry.0 != scale {
             let color = text_color(config, is_active);
-            let icon = draw_icon(path, color, scale);
+            let icon = draw_icon(path, stroke, color, scale);
             let icon = icon.and_then(|surface| upload(renderer, surface, scale));
             let icon =
                 icon.map_err(|err| warn!("error rendering an icon of the switcher: {err:?}"));
@@ -445,6 +454,8 @@ impl Thumbnail {
 
 #[cfg(test)]
 mod tests {
+    use niri_config::{IconCap, IconJoin};
+
     use super::*;
 
     #[test]
@@ -488,11 +499,71 @@ mod tests {
         assert_eq!(draw_keys(&config, 1.5).unwrap().height(), 30);
 
         let icon: IconPath = "M3 12h18".parse().unwrap();
-        let mut icon = draw_icon(&icon, config.text_color, 1.5).unwrap();
+        let stroke = IconStroke::default();
+        let mut icon = draw_icon(&icon, stroke, config.text_color, 1.5).unwrap();
         assert_eq!((icon.width(), icon.height()), (24, 24));
         let stride = icon.stride() as usize;
         let data = icon.data().unwrap();
         let alpha = |x: usize, y: usize| data[y * stride + x * 4 + 3];
         assert!(alpha(12, 12) > 100 && alpha(12, 5) == 0 && alpha(1, 12) == 0);
+    }
+
+    /// The alpha of every pixel, by rows.
+    fn alphas(mut surface: ImageSurface) -> Vec<Vec<u8>> {
+        let stride = surface.stride() as usize;
+        let width = surface.width() as usize;
+        let data = surface.data().unwrap();
+        let rows = data.chunks(stride);
+        rows.map(|row| (0..width).map(|x| row[x * 4 + 3]).collect())
+            .collect()
+    }
+
+    #[test]
+    fn corners_of_a_key_follow_the_radius() {
+        let corner = |radius: f64, scale: f64| {
+            let config = SwitcherBand {
+                key_radius: radius,
+                keys: vec![BandKey {
+                    key: String::from("A"),
+                    label: String::from("b"),
+                }],
+                ..Default::default()
+            };
+            let keys = alphas(draw_keys(&config, scale).unwrap());
+            // The sides are there with any radius.
+            let middle = keys.len() / 2;
+            assert!(keys[middle][0] > 200 && keys[0][middle] > 200, "{radius}");
+            keys[0][0]
+        };
+        for scale in [1., 1.5, 2.] {
+            assert_eq!(corner(0., scale), 255);
+            assert_eq!(corner(5., scale), 0);
+            // More than there is room for is a circle.
+            assert_eq!(corner(1000., scale), 0);
+        }
+    }
+
+    #[test]
+    fn ends_and_corners_of_an_icon() {
+        // A line that ends at x = 12, and a corner at (18, 6), at 4 pixels per unit.
+        let path: IconPath = "M6 18H12M6 6H18V18".parse().unwrap();
+        let scale = 6.;
+        let draw = |cap, join| {
+            let color = SwitcherBand::default().text_color;
+            alphas(draw_icon(&path, IconStroke { cap, join }, color, scale).unwrap())
+        };
+        // Inked pixels past the end of the line, in its middle and at its edge.
+        let past_end = |icon: &[Vec<u8>], y: usize| (48..60).filter(|x| icon[y][*x] > 200).count();
+
+        let round = draw(IconCap::Round, IconJoin::Round);
+        let butt = draw(IconCap::Butt, IconJoin::Miter);
+        let square = draw(IconCap::Square, IconJoin::Miter);
+        assert_eq!(past_end(&butt, 72), 0);
+        assert_eq!((past_end(&round, 72), past_end(&square, 72)), (3, 3));
+        assert_eq!(past_end(&square, 69), 3);
+        assert!(past_end(&round, 69) < 3);
+        // The outer pixel of the corner: 18.8 and 5.2 are its edges.
+        assert!(round[21][74] < 60);
+        assert!(butt[21][74] > 200 && square[21][74] > 200);
     }
 }

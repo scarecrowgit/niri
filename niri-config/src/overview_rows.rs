@@ -18,6 +18,8 @@
 //!         outline-color "#2E2E2E"
 //!         empty-color "#222222"
 //!         empty-text "Drop a window here"
+//!         icon-cap "round"
+//!         icon-join "round"
 //!
 //!         icon "M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-14z" app-id="^kitty$"
 //!     }
@@ -25,6 +27,7 @@
 //! ```
 
 use crate::appearance::Color;
+use crate::icon_stroke::{IconCap, IconJoin, IconStroke};
 use crate::utils::{MergeWith, RegexEq};
 use crate::FloatOrInt;
 
@@ -54,6 +57,9 @@ pub struct OverviewRows {
     /// The line around an empty workspace.
     pub empty_color: Color,
     pub empty_text: String,
+    /// Of the icons that have none of their own.
+    pub icon_cap: IconCap,
+    pub icon_join: IconJoin,
     /// The first one that matches the app id of a window is the icon of its caption.
     pub icons: Vec<AppIcon>,
 }
@@ -74,6 +80,24 @@ pub struct AppIcon {
     pub path: String,
     #[knuffel(property, str)]
     pub app_id: RegexEq,
+    #[knuffel(property)]
+    pub cap: Option<IconCap>,
+    #[knuffel(property)]
+    pub join: Option<IconJoin>,
+}
+
+impl OverviewRows {
+    /// The icon for windows of this app, and how it is drawn, or the plain one.
+    pub fn icon(&self, app_id: &str) -> (Option<&AppIcon>, IconStroke) {
+        let mut icons = self.icons.iter();
+        let icon = icons.find(|icon| icon.app_id.0.is_match(app_id));
+        let stroke = IconStroke {
+            cap: self.icon_cap,
+            join: self.icon_join,
+        };
+        let own = icon.map_or((None, None), |icon| (icon.cap, icon.join));
+        (icon, stroke.or_own(own.0, own.1))
+    }
 }
 
 impl Default for OverviewRows {
@@ -98,6 +122,8 @@ impl Default for OverviewRows {
             outline_color: gray(0x2e),
             empty_color: gray(0x22),
             empty_text: String::from("Drop a window here"),
+            icon_cap: IconCap::Round,
+            icon_join: IconJoin::Round,
             icons: Vec::new(),
         }
     }
@@ -134,6 +160,10 @@ pub struct OverviewRowsPart {
     pub empty_color: Option<Color>,
     #[knuffel(child, unwrap(argument))]
     pub empty_text: Option<String>,
+    #[knuffel(child, unwrap(argument))]
+    pub icon_cap: Option<IconCap>,
+    #[knuffel(child, unwrap(argument))]
+    pub icon_join: Option<IconJoin>,
     #[knuffel(children(name = "icon"))]
     pub icons: Vec<AppIcon>,
 }
@@ -165,6 +195,7 @@ impl MergeWith<OverviewRowsPart> for OverviewRows {
         merge_clone!((self, part), font, number_font, empty_text);
         merge_clone!((self, part), color, active_color, number_color);
         merge_clone!((self, part), outline_color, empty_color);
+        merge_clone!((self, part), icon_cap, icon_join);
 
         // Those of a later block come first, so that they can replace earlier ones.
         self.icons.splice(0..0, part.icons.iter().cloned());
@@ -204,7 +235,9 @@ mod tests {
                     font "Geist"
                     active-color "#ff0000"
                     empty-text ""
-                    icon "M3 12h6" app-id="^zen$"
+                    icon-cap "square"
+                    icon-join "miter"
+                    icon "M3 12h6" app-id="^zen$" cap="round" join="round"
                     icon "M5 4h14" app-id="kitty|foot"
                 }
             }
@@ -214,9 +247,12 @@ mod tests {
         let mut rows = rows;
         rows.merge_with(&OverviewRowsPart {
             row_gap: Some(FloatOrInt(10.)),
+            icon_cap: Some(IconCap::Butt),
             icons: vec![AppIcon {
                 path: String::from("M1 1"),
                 app_id: "^foot$".parse().unwrap(),
+                cap: None,
+                join: None,
             }],
             ..Default::default()
         });
@@ -236,12 +272,18 @@ mod tests {
         let red = Color::from_rgba8_unpremul(0xff, 0, 0, 0xff);
         assert_eq!(rows.active_color, red);
 
-        let icon = |app: &str| {
-            let icon = rows.icons.iter().find(|icon| icon.app_id.0.is_match(app));
-            icon.map(|icon| icon.path.as_str())
-        };
+        let icon = |app: &str| rows.icon(app).0.map(|icon| icon.path.as_str());
         assert_eq!(icon("kitty"), Some("M5 4h14"));
         assert_eq!(icon("foot"), Some("M1 1"));
         assert_eq!(icon("zen-twilight"), None);
+        let sharp = IconStroke {
+            cap: IconCap::Butt,
+            join: IconJoin::Miter,
+        };
+        // The plain one as well.
+        for app in ["kitty", "foot", "zen-twilight"] {
+            assert_eq!(rows.icon(app).1, sharp, "{app}");
+        }
+        assert_eq!(rows.icon("zen").1, IconStroke::default());
     }
 }

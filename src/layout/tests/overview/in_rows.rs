@@ -928,6 +928,35 @@ fn captions_say_what_is_there() {
 }
 
 #[test]
+fn strokes_of_icons_follow_the_config_while_they_are_shown() {
+    use niri_config::{IconCap, IconJoin, IconStroke};
+
+    // One window, wide enough for an icon.
+    let mut layout = check_ops_with_options(rows_options(), [Op::AddOutput(1)]);
+    check_ops_on_layout(&mut layout, [column(1, 800), Op::ToggleOverview]);
+    settle(&mut layout);
+    let strokes = |layout: &Layout<TestWindow>| -> Vec<IconStroke> {
+        let captions = monitor(layout, 1).rows.captions();
+        let with_icon = captions.iter().filter(|caption| caption.icon.is_some());
+        with_icon.map(|caption| caption.icon_stroke).collect()
+    };
+    let round = strokes(&layout);
+    assert!(!round.is_empty());
+    assert!(round.iter().all(|stroke| *stroke == IconStroke::default()));
+
+    let mut options = rows_options();
+    options.overview.rows.icon_cap = IconCap::Square;
+    options.overview.rows.icon_join = IconJoin::Miter;
+    layout.update_options(options);
+    frame(&mut layout, 0);
+    let square = IconStroke {
+        cap: IconCap::Square,
+        join: IconJoin::Miter,
+    };
+    assert_eq!(strokes(&layout), vec![square; round.len()]);
+}
+
+#[test]
 fn rows_can_be_switched_on_and_off_while_they_are_shown() {
     let mut layout = set_up_open();
     let rows = drawn(&layout, 5);

@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use std::ops::Range;
 
 use anyhow::ensure;
-use niri_config::Color;
+use niri_config::{Color, IconCap, IconJoin, IconStroke};
 use pango::FontDescription;
 use pangocairo::cairo::{self, ImageSurface};
 use smithay::backend::allocator::Fourcc;
@@ -38,6 +38,7 @@ pub struct Caption {
     pub mark_color: Color,
     /// The `d` of an SVG path.
     pub icon: Option<String>,
+    pub icon_stroke: IconStroke,
     /// A Pango font description; its size is ignored.
     pub font: String,
     /// Size of the text in logical pixels.
@@ -115,6 +116,21 @@ pub fn find_ignoring_case(text: &str, query: &str) -> Option<Range<usize>> {
         .windows(query.len())
         .find(|window| window.iter().map(|(c, _, _)| c).eq(&query))?;
     Some(found[0].1..found[query.len() - 1].2)
+}
+
+/// Sets how the lines of an icon end and meet.
+pub fn set_icon_stroke(cr: &cairo::Context, stroke: IconStroke) {
+    cr.set_line_cap(match stroke.cap {
+        IconCap::Round => cairo::LineCap::Round,
+        IconCap::Butt => cairo::LineCap::Butt,
+        IconCap::Square => cairo::LineCap::Square,
+    });
+    cr.set_line_join(match stroke.join {
+        IconJoin::Round => cairo::LineJoin::Round,
+        IconJoin::Miter => cairo::LineJoin::Miter,
+    });
+    // The one of SVG, so that a sharp angle looks as it does elsewhere.
+    cr.set_miter_limit(4.);
 }
 
 fn set_source(cr: &cairo::Context, color: Color) {
@@ -198,8 +214,7 @@ fn render(
         cr.translate(0., (f64::from(height) - size) / 2.);
         cr.scale(size / 24., size / 24.);
         cr.set_line_width(ICON_STROKE);
-        cr.set_line_cap(cairo::LineCap::Round);
-        cr.set_line_join(cairo::LineJoin::Round);
+        set_icon_stroke(&cr, caption.icon_stroke);
         for segment in icon {
             match segment {
                 Segment::Move(x, y) => cr.move_to(x, y),

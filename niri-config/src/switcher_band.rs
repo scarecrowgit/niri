@@ -18,6 +18,9 @@
 //!         key-font "Geist Mono"
 //!         text-color "#808080"
 //!         active-text-color "#FFFFFF"
+//!         key-radius 5
+//!         icon-cap "round"
+//!         icon-join "round"
 //!         icon "M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-14z" app-id="^kitty$"
 //!         icon "M3 5h18v14h-18z"
 //!         key "Tab" "Next"
@@ -33,6 +36,7 @@ use miette::miette;
 
 use crate::appearance::Color;
 use crate::focus_light::{FocusFrame, FocusFramePart};
+use crate::icon_stroke::{IconCap, IconJoin, IconStroke};
 use crate::utils::{MergeWith, RegexEq};
 use crate::FloatOrInt;
 
@@ -58,6 +62,11 @@ pub struct SwitcherBand {
     pub text_color: Color,
     /// The title of the chosen window.
     pub active_text_color: Color,
+    /// Of the corners of the frame around a key.
+    pub key_radius: f64,
+    /// Of the icons that have none of their own.
+    pub icon_cap: IconCap,
+    pub icon_join: IconJoin,
     pub icons: Vec<BandIcon>,
     pub keys: Vec<BandKey>,
     /// Around the chosen window.
@@ -79,6 +88,9 @@ impl Default for SwitcherBand {
             key_font: String::from("monospace"),
             text_color: Color::from_rgba8_unpremul(0x80, 0x80, 0x80, 0xff),
             active_text_color: Color::from_rgba8_unpremul(0xff, 0xff, 0xff, 0xff),
+            key_radius: 5.,
+            icon_cap: IconCap::Round,
+            icon_join: IconJoin::Round,
             icons: Vec::new(),
             keys: Vec::new(),
             frame: FocusFrame::default(),
@@ -87,15 +99,19 @@ impl Default for SwitcherBand {
 }
 
 impl SwitcherBand {
-    /// The icon for windows of this app, or the one for all others.
-    pub fn icon(&self, app_id: Option<&str>) -> Option<&IconPath> {
+    /// The icon for windows of this app, or the one for all others, and how it is drawn.
+    pub fn icon(&self, app_id: Option<&str>) -> Option<(&IconPath, IconStroke)> {
         let is_for_app = |icon: &&BandIcon| {
             let regex = icon.app_id.as_ref();
             regex.is_some_and(|regex| app_id.is_some_and(|id| regex.0.is_match(id)))
         };
         let icon = self.icons.iter().find(is_for_app);
         let icon = icon.or_else(|| self.icons.iter().find(|icon| icon.app_id.is_none()));
-        icon.map(|icon| &icon.path)
+        let stroke = IconStroke {
+            cap: self.icon_cap,
+            join: self.icon_join,
+        };
+        icon.map(|icon| (&icon.path, stroke.or_own(icon.cap, icon.join)))
     }
 }
 
@@ -128,6 +144,12 @@ pub struct SwitcherBandPart {
     pub text_color: Option<Color>,
     #[knuffel(child)]
     pub active_text_color: Option<Color>,
+    #[knuffel(child, unwrap(argument))]
+    pub key_radius: Option<FloatOrInt<0, 1024>>,
+    #[knuffel(child, unwrap(argument))]
+    pub icon_cap: Option<IconCap>,
+    #[knuffel(child, unwrap(argument))]
+    pub icon_join: Option<IconJoin>,
     #[knuffel(children(name = "icon"))]
     pub icons: Vec<BandIcon>,
     #[knuffel(children(name = "key"))]
@@ -142,6 +164,7 @@ impl MergeWith<SwitcherBandPart> for SwitcherBand {
         self.off = part.off && !part.on;
 
         merge!((self, part), height, padding, gap, line_width, frame);
+        merge!((self, part), key_radius);
         merge_clone!(
             (self, part),
             background_color,
@@ -151,6 +174,8 @@ impl MergeWith<SwitcherBandPart> for SwitcherBand {
             key_font,
             text_color,
             active_text_color,
+            icon_cap,
+            icon_join,
         );
 
         // Those of a later block come first, so that they can replace earlier ones, as in the
@@ -170,6 +195,10 @@ pub struct BandIcon {
     pub path: IconPath,
     #[knuffel(property, str)]
     pub app_id: Option<RegexEq>,
+    #[knuffel(property)]
+    pub cap: Option<IconCap>,
+    #[knuffel(property)]
+    pub join: Option<IconJoin>,
 }
 
 /// A hint: a key and what it does.
@@ -604,12 +633,56 @@ mod tests {
         assert_eq!(band.frame.width, 2.);
         assert_eq!(band.font, "Geist");
 
-        let icon = |app_id| band.icon(app_id).unwrap().0[1];
+        let icon = |app_id| band.icon(app_id).unwrap().0 .0[1];
         assert_eq!(icon(Some("kitty")), Line(3., 0.));
         assert_eq!(icon(Some("org.gnome.Maps")), Line(4., 0.));
         assert_eq!(icon(Some("kitty-two")), Line(1., 0.));
         assert_eq!(icon(None), Line(1., 0.));
         let keys: Vec<_> = band.keys.iter().map(|key| key.label.as_str()).collect();
         assert_eq!(keys, ["Weiter"]);
+    }
+
+    #[test]
+    fn band_strokes_and_key_radius() {
+        let band = |text: &str| {
+            let text = format!("recent-windows {{ band {{ {text}; }}; }}");
+            Config::parse_mem(&text).map(|config| config.recent_windows.band)
+        };
+        let stroke = |band: &SwitcherBand, app_id| band.icon(Some(app_id)).unwrap().1;
+        let (round, square) = (
+            IconStroke::default(),
+            IconStroke {
+                cap: IconCap::Square,
+                join: IconJoin::Miter,
+            },
+        );
+
+        let icons = r#"icon "M0 0h1"; icon "M0 0h2" app-id="own" cap="round" join="round""#;
+        let plain = band(icons).unwrap();
+        assert_eq!(plain.key_radius, 5.);
+        assert_eq!((stroke(&plain, "a"), stroke(&plain, "own")), (round, round));
+
+        let strict = r#"key-radius 0; icon-cap "square"; icon-join "miter""#;
+        let mut strict = band(&format!("{strict}; {icons}")).unwrap();
+        assert_eq!(strict.key_radius, 0.);
+        assert_eq!(stroke(&strict, "a"), square);
+        // The icon's own, or one half of it.
+        assert_eq!(stroke(&strict, "own"), round);
+        let half = r#"icon-cap "square"; icon-join "miter"; icon "M0 0h1" cap="butt""#;
+        let half = stroke(&band(half).unwrap(), "a");
+        assert_eq!((half.cap, half.join), (IconCap::Butt, IconJoin::Miter));
+
+        // A later block without them leaves them.
+        strict.merge_with(&SwitcherBandPart::default());
+        assert_eq!((strict.key_radius, strict.icon_cap), (0., IconCap::Square));
+
+        for wrong in [
+            "key-radius -1",
+            r#"icon-cap "flat""#,
+            r#"icon-join "butt""#,
+            r#"icon "M0 0h1" cap="sharp""#,
+        ] {
+            assert!(band(wrong).is_err(), "{wrong}");
+        }
     }
 }

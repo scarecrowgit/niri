@@ -2631,6 +2631,9 @@ recent-windows {
         key-font "Geist Mono"
         text-color "#808080"
         active-text-color "#FFFFFF"     // title and icon of the chosen window
+        key-radius 5                    // corners of the frame around a key; 0 is a rectangle
+        icon-cap "round"                // ends of the lines of icons: "round", "butt" or "square"
+        icon-join "round"               // their corners: "round" or "miter", which is sharp
         icon "M5 4h14a2 2 0 0 1 2 2v12z" app-id="^kitty$"  // path data of an SVG, box 24 x 24
         icon "M5 5h14v14H5z"            // for all other apps; without it they have none
         key "Tab" "Next"                // hints, as written: they bind nothing
@@ -2663,8 +2666,22 @@ recent-windows {
 The defaults are the values of the first block, with the fonts `sans` and `monospace` and without icons
 and keys. `app-id` is a regular expression and the first icon that matches counts, those of a later block
 before the earlier ones: the list of `overview { rows {} }` can be used as it is. `key`s of a later block
-replace the earlier ones. A path that cannot be read is an error of the config. It is drawn as a line 1.6 wide with round
-ends, not filled. All commands of path data work; other SVG elements have to be written as a path.
+replace the earlier ones. A path that cannot be read is an error of the config. It is drawn as a line 1.6 wide, not
+filled. All commands of path data work; other SVG elements have to be written as a path.
+
+`icon-cap` and `icon-join` are `stroke-linecap` and `stroke-linejoin` of an SVG and hold for all icons of
+the block. An icon that has to look different says so itself, with one or both:
+
+```kdl
+key-radius 0
+icon-cap "square"
+icon-join "miter"
+icon "M3 4h18v16h-18zM3 9h18"                                                // square and sharp
+icon "M9 13.5l8-7-5.5 10" app-id="^org.telegram" cap="round" join="round"    // stays round
+```
+
+The width of the lines and the corners inside a path are not changed by it: a rounded box needs another path.
+All of this is read again with the config, also while the switcher is open.
 
 ### Behaviour
 
@@ -2696,6 +2713,7 @@ ends, not filled. All commands of path data work; other SVG elements have to be 
 | File | Change |
 | --- | --- |
 | `niri-config/src/switcher_band.rs` (new) | `SwitcherBand`, `BandIcon`, `BandKey`; `IconPath`, a parser of path data; tests |
+| `niri-config/src/icon_stroke.rs` (new) | `IconCap`, `IconJoin`, `IconStroke`, for the band and for the rows |
 | `niri-config/src/{recent_windows,lib}.rs` | `recent_windows.band`; module |
 | `src/ui/mru/band.rs` (new) | `BandLayout` (the places, pure), `BandElements`; the edge and the title of a preview |
 | `src/ui/mru.rs` | the band where the looks differ; `strut`, `gap`, `stride` split off; `has_light`; `Delete` |
@@ -2856,6 +2874,8 @@ overview {
         empty-color "#222222"          // the line around an empty workspace
         empty-text "Drop a window here"
 
+        icon-cap "round"               // these two and `cap`, `join` of an icon as in the band of the switcher
+        icon-join "round"
         icon "M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-14z" app-id="^kitty$"   // any number of them
     }
 }
@@ -2864,6 +2884,9 @@ overview {
 What the comments do not say is the default. It is global, like the rest of `overview`; blocks of later
 includes merge, and their icons come first. The way takes the time of `animations { overview-open-close }`; in
 the design `duration-ms 420` with `curve "cubic-bezier" 0.22 1 0.36 1`.
+
+A window without an icon of its own gets a plain window with rounded corners. To replace it, write a last icon
+for every app: `icon "M3 4h18v16h-18zM3 9h18" app-id=""`.
 
 ### IPC
 

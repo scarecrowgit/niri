@@ -38,6 +38,7 @@ pub mod edge_reveal; // ashd
 pub mod error;
 pub mod focus_light; // ashd
 pub mod gestures;
+pub mod icon_stroke; // ashd
 pub mod input;
 pub mod layer_rule;
 pub mod layout;
@@ -65,6 +66,7 @@ pub use crate::focus_light::{
     GradientStop,
 }; // ashd
 pub use crate::gestures::Gestures;
+pub use crate::icon_stroke::{IconCap, IconJoin, IconStroke}; // ashd
 pub use crate::input::{Input, ModKey, ScrollMethod, TrackLayout, WarpMouseToFocusMode, Xkb};
 pub use crate::layer_rule::LayerRule;
 pub use crate::layout::*;
@@ -2628,6 +2630,8 @@ mod tests {
                         a: 1.0,
                     },
                     empty_text: "Drop a window here",
+                    icon_cap: Round,
+                    icon_join: Round,
                     icons: [],
                 },
             },
@@ -3394,6 +3398,9 @@ mod tests {
                         b: 1.0,
                         a: 1.0,
                     },
+                    key_radius: 5.0,
+                    icon_cap: Round,
+                    icon_join: Round,
                     icons: [],
                     keys: [],
                     frame: FocusFrame {

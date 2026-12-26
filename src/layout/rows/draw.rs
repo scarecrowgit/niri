@@ -282,6 +282,7 @@ impl<W: LayoutElement> Monitor<W> {
             mark: None,
             mark_color: config.active_color,
             icon: None,
+            icon_stroke: Default::default(),
             font: config.font.clone(),
             size: CAPTION_SIZE,
             color,
@@ -358,10 +359,10 @@ impl<W: LayoutElement> Monitor<W> {
                 let title = title.unwrap_or_default().replace('\n', " ");
                 if self.rows.icons {
                     let app_id = app_id.unwrap_or_default();
-                    let mut icons = config.icons.iter();
-                    let icon = icons.find(|icon| icon.app_id.0.is_match(&app_id));
+                    let (icon, stroke) = config.icon(&app_id);
                     let icon = icon.map_or(PLAIN_ICON, |icon| &icon.path);
                     caption.icon = Some(String::from(icon));
+                    caption.icon_stroke = stroke;
                 }
                 if is_aimed {
                     caption.color = config.active_color;
