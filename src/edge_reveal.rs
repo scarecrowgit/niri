@@ -39,7 +39,8 @@ use smithay::wayland::shell::wlr_layer::{Anchor, ExclusiveZone, Layer};
 use crate::animation::{Animation, Clock};
 use crate::niri::{KeyboardFocus, Niri, State};
 
-/// A screen edge.
+/// A screen edge. What the panels of each are doing is told over IPC: `Event::EdgeRevealChanged`,
+/// [`EdgeRevealState::revealed`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Edge {
     Left,
@@ -111,6 +112,17 @@ impl Edge {
             Edge::Bottom => (0., output_size.h - geo.loc.y),
         };
         Point::from((x * hidden, y * hidden))
+    }
+}
+
+impl From<Edge> for niri_ipc::Edge {
+    fn from(edge: Edge) -> Self {
+        match edge {
+            Edge::Left => Self::Left,
+            Edge::Right => Self::Right,
+            Edge::Top => Self::Top,
+            Edge::Bottom => Self::Bottom,
+        }
     }
 }
 
@@ -201,6 +213,8 @@ impl EdgeTrigger {
 #[derive(Debug, Default)]
 struct EdgeSlide {
     trigger: EdgeTrigger,
+    /// The trigger shows the edge, and it has a panel.
+    revealed: bool,
     target: Option<f64>,
     anim: Option<Animation>,
 }
@@ -263,6 +277,20 @@ pub struct EdgeRevealState {
 impl EdgeRevealState {
     pub fn placement(&self, surface: &LayerSurface) -> Option<Placement> {
         self.placements.get(surface).copied()
+    }
+
+    /// The edges of `output` whose panels are revealed over the fullscreen window that covers them.
+    ///
+    /// This is where the panels are going, not where they are: it changes with the first frame of
+    /// a slide.
+    pub fn revealed(&self, output: &Output) -> Vec<Edge> {
+        let Some(output) = self.outputs.get(output) else {
+            return Vec::new();
+        };
+        Edge::ALL
+            .into_iter()
+            .filter(|edge| output.edges[edge.idx()].revealed)
+            .collect()
     }
 }
 
@@ -448,6 +476,7 @@ impl State {
                 let dwell = dwells[edge.idx()];
                 let slide = &mut state.edges[edge.idx()];
                 let shown = slide.trigger.update(input, dwell, hide_delay);
+                slide.revealed = shown && has_panel;
                 if let Some(d) = slide.trigger.deadline(dwell, hide_delay) {
                     deadline = Some(deadline.map_or(d, |cur| cur.min(d)));
                 }

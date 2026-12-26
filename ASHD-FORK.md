@@ -1398,6 +1398,32 @@ namespace filter is optional. Module docs: `src/edge_reveal.rs`.
 - Only the covered (fullscreen) situation changes anything; on other workspaces the panels are
   drawn exactly as upstream (no placement at all).
 
+### What a client is told
+
+A panel cannot know from its own surface that it is revealed: a hidden cursor is on no surface but still
+rests at the edge, and a panel that slides in under another surface of the shell gets no event. So the
+event stream says it:
+
+```json
+{"EdgeRevealChanged":{"output":"eDP-1","edges":["Bottom"]}}
+```
+
+- `edges` are all revealed edges of that output (`Left`, `Right`, `Top`, `Bottom`, in this order), empty
+  if there are none. An edge is revealed while its trigger shows it over a fullscreen window and it has a
+  panel.
+- Sent when that changes: with the start of the slide in and with the start of the slide out, not
+  when a panel has arrived.
+- Panels that no fullscreen window covers are in sight without being revealed: `edges` is empty then,
+  also while the overview is open. The events about workspaces, windows and the overview go out first.
+- On connecting there is one event for every output, also with nothing revealed and without
+  `edge-reveal { on; }`: a client that gets none has an older niri before it. A new output is told
+  too; one that is disconnected only if something was revealed on it.
+- `niri msg edge-reveal` (`Request::EdgeReveal`) prints the same once, `--json` as a map from output
+  names to edges.
+
+A client with an older `niri-ipc` cannot parse the event (nor `Response::EdgeReveal`, which it does not
+ask for): it has to skip lines it does not know, as with every event of this fork.
+
 Rendering: `Niri::update_edge_reveal_placements()` computes per frame where each panel is drawn
 (`Placement { offset, above }`); `render_layer_normal/popups` add the offset, and above a
 fullscreen window `render_revealed_edge_panels()` draws the revealed panels on top of the
@@ -1409,7 +1435,10 @@ Tests: `src/edge_reveal.rs` (state machine: dwell, graze, leaving and hide delay
 constraint / button blocking, uncovered reset, zero dwell, dwell per edge, anchor → edge, edge touch
 and slide offsets) and `src/tests/ashd_edge_reveal.rs` (client level: edge push reveals and gets the
 pointer, clicking keeps it, leaving hides it; a held button blocks it; an edge's own dwell;
-namespace filter; not covered is untouched; off by default).
+namespace filter; not covered is untouched; off by default; the events: once per change, at the start
+of a slide, every output on connecting, and in agreement with what is drawn for a pointer that rested at
+the edge before the window went fullscreen, a corner, a hidden cursor, popups, the overview).
+`src/ipc/server.rs` has the event as it is sent.
 
 ## Hot corners: under an overlay, over a fullscreen window
 

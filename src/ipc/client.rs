@@ -1,3 +1,4 @@
+use std::collections::BTreeMap; // ashd
 use std::io::{BufRead as _, ErrorKind};
 use std::iter::Peekable;
 use std::path::Path;
@@ -51,6 +52,7 @@ pub fn handle_msg(mut msg: Msg, json: bool, print_request: bool) -> anyhow::Resu
         Msg::OverviewState => Request::OverviewState,
         Msg::Casts => Request::Casts,
         Msg::CanvasViews => Request::CanvasViews,
+        Msg::EdgeReveal => Request::EdgeReveal,
         Msg::RawRequest => {
             let mut buf = Vec::new();
             let mut stdin = std::io::stdin().lock();
@@ -558,6 +560,10 @@ pub fn handle_msg(mut msg: Msg, json: bool, print_request: bool) -> anyhow::Resu
                     Event::OverviewAimChanged { id } => {
                         println!("Overview aim changed: {id:?}");
                     }
+                    // ashd: edge panels over a fullscreen window.
+                    Event::EdgeRevealChanged { output, edges } => {
+                        println!("Revealed edges on {output} changed: {edges:?}");
+                    }
                     // ashd: canvas mode, canvas and strip views.
                     Event::WorkspaceModeChanged { id, mode } => {
                         println!("Workspace {id}: mode changed to {mode:?}");
@@ -665,6 +671,22 @@ pub fn handle_msg(mut msg: Msg, json: bool, print_request: bool) -> anyhow::Resu
             for view in views {
                 print_canvas_view(&view);
                 println!();
+            }
+        }
+        Msg::EdgeReveal => {
+            let Response::EdgeReveal(outputs) = response else {
+                bail!("unexpected response: expected EdgeReveal, got {response:?}");
+            };
+
+            if json {
+                let outputs =
+                    serde_json::to_string(&outputs).context("error formatting response")?;
+                println!("{outputs}");
+                return Ok(());
+            }
+
+            for (output, edges) in outputs.into_iter().collect::<BTreeMap<_, _>>() {
+                println!("{output}: {edges:?}");
             }
         }
         Msg::RawRequest => {

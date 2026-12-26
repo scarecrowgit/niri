@@ -126,6 +126,16 @@ impl IpcServer {
         })
     }
 
+    /// ashd: what a client of the event stream gets: the events on connecting, then the later ones.
+    #[cfg(test)]
+    pub fn subscribe(&self) -> (Vec<Event>, Receiver<Event>) {
+        let (events, receiver) = async_channel::bounded(EVENT_STREAM_BUFFER_SIZE);
+        let (disconnect, _) = async_channel::bounded(1);
+        let sender = EventStreamSender { events, disconnect };
+        self.event_streams.borrow_mut().push(sender);
+        (self.event_stream_state.borrow().replicate(), receiver)
+    }
+
     fn send_event(&self, event: Event) {
         let mut streams = self.event_streams.borrow_mut();
         let mut to_remove = Vec::new();
@@ -156,6 +166,29 @@ impl Drop for IpcServer {
             let _ = unlink(socket_path);
         }
     }
+}
+
+/// ashd: the events that turn the revealed edges `old` into `now` (by output name). An output that
+/// is new is told in any case, one that is gone only if something was revealed on it.
+fn edge_reveal_events(
+    old: &HashMap<String, Vec<niri_ipc::Edge>>,
+    now: &HashMap<String, Vec<niri_ipc::Edge>>,
+) -> Vec<Event> {
+    let changed = now
+        .iter()
+        .filter(|(output, edges)| old.get(*output) != Some(edges))
+        .map(|(output, edges)| (output, edges.clone()));
+    let gone = old
+        .iter()
+        .filter(|(output, edges)| !now.contains_key(*output) && !edges.is_empty())
+        .map(|(output, _)| (output, Vec::new()));
+    changed
+        .chain(gone)
+        .map(|(output, edges)| Event::EdgeRevealChanged {
+            output: output.clone(),
+            edges,
+        })
+        .collect()
 }
 
 fn socket_dir() -> PathBuf {
@@ -467,6 +500,11 @@ async fn process(ctx: &ClientCtx, request: Request) -> Reply {
             let aim = state.overview.aim; // ashd
             Response::OverviewState(Overview { is_open, aim })
         }
+        // ashd
+        Request::EdgeReveal => {
+            let state = ctx.event_stream_state.borrow();
+            Response::EdgeReveal(state.edge_reveal.outputs.clone())
+        }
         Request::Casts => {
             let state = ctx.event_stream_state.borrow();
             let casts = state.casts.casts.values().cloned().collect();
@@ -694,6 +732,31 @@ impl State {
         // ashd: canvas and strip view state.
         self.ipc_refresh_canvas_views();
         self.ipc_refresh_strip_views();
+        // ashd: after the workspaces and the overview, so that a client that hears that a
+        // fullscreen window is gone does not first hear that its panels are not revealed any more.
+        self.ipc_refresh_edge_reveal();
+    }
+
+    /// ashd: tells which edge panels are revealed over a fullscreen window.
+    fn ipc_refresh_edge_reveal(&mut self) {
+        let Some(server) = &self.niri.ipc_server else {
+            return;
+        };
+
+        let now = self.niri.global_space.outputs().map(|output| {
+            let edges = self.niri.edge_reveal.revealed(output);
+            (output.name(), edges.into_iter().map(Into::into).collect())
+        });
+        let now = now.collect();
+
+        let mut state = server.event_stream_state.borrow_mut();
+        let state = &mut state.edge_reveal;
+        for event in edge_reveal_events(&state.outputs, &now) {
+            state.apply(event.clone());
+            server.send_event(event);
+        }
+        // Who connects later need not hear about outputs that are gone.
+        state.outputs.retain(|output, _| now.contains_key(output));
     }
 
     fn output_frame(&self, output: Option<&smithay::output::Output>) -> Option<u32> {
@@ -1303,4 +1366,60 @@ fn fullscreen_window_id(ws: &LayoutWorkspace<Mapped>) -> Option<u64> {
 /// ashd: `Workspace::fullscreen_origin_id`.
 fn fullscreen_origin_id(ws: &LayoutWorkspace<Mapped>) -> Option<u64> {
     ws.fullscreen_slot().map(|slot| slot.origin.get())
+}
+
+#[cfg(test)]
+mod ashd_tests {
+    use niri_ipc::Edge;
+
+    use super::*;
+
+    fn outputs(outputs: &[(&str, &[Edge])]) -> HashMap<String, Vec<Edge>> {
+        let outputs = outputs.iter();
+        outputs
+            .map(|(name, edges)| (name.to_string(), edges.to_vec()))
+            .collect()
+    }
+
+    fn json(old: &[(&str, &[Edge])], now: &[(&str, &[Edge])]) -> Vec<String> {
+        let events = edge_reveal_events(&outputs(old), &outputs(now));
+        let mut json: Vec<String> = events
+            .iter()
+            .map(|event| serde_json::to_string(event).unwrap())
+            .collect();
+        json.sort();
+        json
+    }
+
+    #[test]
+    fn edge_reveal_event_as_sent() {
+        let event = r#"{"EdgeRevealChanged":{"output":"eDP-1","edges":["Left","Bottom"]}}"#;
+        assert_eq!(
+            json(
+                &[("eDP-1", &[Edge::Bottom])],
+                &[("eDP-1", &[Edge::Left, Edge::Bottom])]
+            ),
+            [event]
+        );
+        let event = r#"{"EdgeRevealChanged":{"output":"eDP-1","edges":[]}}"#;
+        assert_eq!(
+            json(&[("eDP-1", &[Edge::Bottom])], &[("eDP-1", &[])]),
+            [event]
+        );
+    }
+
+    #[test]
+    fn edge_reveal_events_are_for_what_changed() {
+        let none: [&str; 0] = [];
+        let both: [(&str, &[Edge]); 2] = [("A", &[Edge::Left]), ("B", &[])];
+        assert_eq!(json(&both, &both), none);
+        // New, with nothing revealed: told all the same.
+        assert_eq!(json(&both[..1], &both).len(), 1);
+        // Gone: told only if a client would go on believing in a revealed panel.
+        assert_eq!(
+            json(&both, &both[1..]),
+            [r#"{"EdgeRevealChanged":{"output":"A","edges":[]}}"#]
+        );
+        assert_eq!(json(&both, &both[..1]), none);
+    }
 }

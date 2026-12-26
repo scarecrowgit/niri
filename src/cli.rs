@@ -114,6 +114,8 @@ pub enum Msg {
     Casts,
     /// List the views (pan/zoom) of canvas-mode workspaces.
     CanvasViews,
+    /// Print the screen edges whose panels are revealed over a fullscreen window.
+    EdgeReveal,
     /// Send a raw JSON request to the compositor, reading from stdin.
     RawRequest,
 }
