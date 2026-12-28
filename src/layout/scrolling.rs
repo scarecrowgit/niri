@@ -28,7 +28,7 @@ use crate::render_helpers::xray::XrayPos;
 use crate::render_helpers::RenderCtx;
 use crate::utils::id::IdCounter;
 use crate::utils::transaction::{Transaction, TransactionBlocker};
-use crate::utils::ResizeEdge;
+use crate::utils::{round_logical_in_physical, round_logical_in_physical_max1, ResizeEdge};
 use crate::window::ResolvedWindowRules;
 
 // ashd: strip arrangement snapshot/restore for canvas mode.
@@ -559,7 +559,9 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         height: Option<PresetSize>,
         rules: &ResolvedWindowRules,
     ) -> Size<i32, Logical> {
-        let border = self.options.layout.border.merged_with(&rules.border);
+        let mut border = self.options.layout.border.merged_with(&rules.border);
+        // ashd: as wide as the tile is going to have it, or it would resize right after opening.
+        border.width = round_logical_in_physical_max1(self.scale, border.width);
 
         let display_mode = rules
             .default_column_display
@@ -591,6 +593,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
 
         // ashd: tile heights include the title strip.
         let title_bar = title_bar_height_for(&self.options, rules);
+        let title_bar = round_logical_in_physical(self.scale, title_bar);
 
         let mut full_height = self.working_area.size.h - self.options.layout.gaps * 2.;
         if !border.off {
@@ -610,7 +613,10 @@ impl<W: LayoutElement> ScrollingSpace<W> {
             };
             f64::min(height, full_height)
         } else {
-            full_height
+            // ashd: the steps that the tile takes from here to a size, with their rounding errors.
+            let borders = if border.off { 0. } else { border.width * 2. };
+            let tile_height = full_height.round().max(1.) + title_bar + borders;
+            f64::max(1., tile_height - borders) - title_bar
         };
 
         Size::from((width, max(height.floor() as i32, 1)))
@@ -5947,7 +5953,6 @@ mod tests {
     use niri_config::FloatOrInt;
 
     use super::*;
-    use crate::utils::round_logical_in_physical;
 
     #[test]
     fn working_area_starts_at_physical_pixel() {

@@ -65,6 +65,54 @@ fn simple() {
     );
 }
 
+// ashd
+#[test]
+fn opens_in_the_size_that_it_keeps() {
+    let decorations = [
+        "",
+        "border { off; };",
+        "border { width 1; };",
+        "border { width 3; };",
+        "border { width 1; }; title-bar { height 27; }; struts { top 39; };",
+        "border { width 1; }; default-column-width { proportion 0.33333; };",
+        "border { width 1; }; default-column-width { proportion 1.0; };",
+    ];
+    let mut resized = Vec::new();
+    for scale in ["1", "1.25", "1.5", "1.75", "2"] {
+        for (width, height) in [(2496, 1664), (1920, 1080), (2560, 1441)] {
+            for gaps in [0, 12, 16] {
+                for layout in decorations {
+                    let config = format!(
+                        "layout {{ gaps {gaps}; {layout} }}
+                         output \"headless-1\" {{ scale {scale}; }}"
+                    );
+                    let mut f = Fixture::with_config(Config::parse_mem(&config).unwrap());
+                    f.add_output(1, (width, height));
+                    let id = f.add_client();
+                    let window = f.client(id).create_window();
+                    let surface = window.surface.clone();
+                    window.commit();
+                    f.roundtrip(id);
+
+                    let window = f.client(id).window(&surface);
+                    let size = window.configures_received.last().unwrap().1.size;
+                    window.attach_new_buffer();
+                    window.set_size(size.0 as u16, size.1 as u16);
+                    window.ack_last_and_commit();
+                    f.double_roundtrip(id);
+
+                    let window = f.client(id).window(&surface);
+                    let after = window.configures_received.last().unwrap().1.size;
+                    if after != size {
+                        resized.push(format!("{size:?} {after:?}: {width}x{height} {config}"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(resized.is_empty(), "{}: {resized:#?}", resized.len());
+}
+
 #[test]
 #[should_panic(expected = "Protocol error 3 on object xdg_surface")]
 fn dont_ack_initial_configure() {
