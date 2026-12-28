@@ -1329,11 +1329,17 @@ with more of them it centers as always. `"never"` and `"on-overflow"` show any s
 `always-center-single-column` still centers a single column with a chosen width. `center-column` works until
 something else moves the view.
 
-Clients need a moment to take their width. Until then, for 300 ms at most, the view goes by the widths that
-they were asked for: the new window waits at the right edge of the first one and comes in as that shrinks, and
-the view does not go there and back. When the first of two is closed the other one grows to the left, its right
-edge does not move. If a window does not answer in time, the view goes to the focused one as always, and back
-when it does.
+Clients need a moment to take a new width, and some never do. **A new column does not wait for them**: from its
+first frame it stands where it is going to stay, in its own width. A window beside it that still has to shrink
+stays at its left edge and reaches under the new one until it answers. So columns stand by the widths that their
+windows were asked for (`Column::placed_width`), and whatever still has to shrink is behind all other columns,
+also behind a new one without the focus, for the pointer as well. With three or more to a screen the ones between go to their
+places right away. If a window takes another width than it was asked for, it gets the room for it then.
+
+When a column goes, the others cannot grow before their clients answer. If the first of two is closed while the other one
+has the focus, that one grows to the left and its right edge does not move; the view waits for it, for 300 ms at
+most. If the focused one is closed, the other one goes to the left gap at once and grows when it answers. Until
+then there is empty background in either case.
 
 ### Limitations
 
@@ -1346,7 +1352,7 @@ when it does.
 
 | File | Change |
 | --- | --- |
-| `src/layout/scrolling/share_width.rs` (new) | widths, whether a strip is shown whole, the wait for clients |
+| `src/layout/scrolling/share_width.rs` (new) | widths, places of the columns, whether a strip is shown whole |
 | `src/layout/workspace/share_width_ext.rs` (new) | the size of a window that becomes floating |
 | `src/layout/scrolling.rs` | `Column::shares_width`; calls where columns come, go and are resized; where the view goes |
 | `src/layout/scrolling/strip_snapshot.rs`, `src/layout/workspace/canvas_ext.rs` | canvas and back: no sharing in between |

@@ -47,6 +47,8 @@ struct TestWindowInner {
     requested_size: Cell<Option<Size<i32, Logical>>>,
     // Emulates the window ignoring the compositor-provided size.
     forced_size: Cell<Option<Size<i32, Logical>>>,
+    // ashd: it has taken a size since it was last asked for one, maybe another one.
+    has_answered: Cell<bool>,
     min_size: Size<i32, Logical>,
     max_size: Size<i32, Logical>,
     pending_sizing_mode: Cell<SizingMode>,
@@ -102,6 +104,7 @@ impl TestWindow {
             initial_bbox: params.bbox,
             requested_size: Cell::new(None),
             forced_size: Cell::new(None),
+            has_answered: Cell::new(false),
             min_size: params.min_max_size.0,
             max_size: params.min_max_size.1,
             pending_sizing_mode: Cell::new(SizingMode::Normal),
@@ -119,6 +122,7 @@ impl TestWindow {
 
     fn communicate(&self) -> bool {
         let mut changed = false;
+        self.0.has_answered.set(true);
 
         let size = self.0.forced_size.get().or(self.0.requested_size.get());
         if let Some(size) = size {
@@ -203,6 +207,7 @@ impl LayoutElement for TestWindow {
     ) {
         if self.0.requested_size.get() != Some(size) {
             self.0.requested_size.set(Some(size));
+            self.0.has_answered.set(false);
             self.0.animate_next_configure.set(true);
         }
 
@@ -276,6 +281,21 @@ impl LayoutElement for TestWindow {
 
     fn requested_size(&self) -> Option<Size<i32, Logical>> {
         self.0.requested_size.get()
+    }
+
+    // ashd: a window that has another size than it was asked for.
+    fn expected_size(&self) -> Option<Size<i32, Logical>> {
+        if self.sizing_mode().is_fullscreen() {
+            return None;
+        }
+        let current = self.size();
+        let requested = self.requested_size();
+        let requested = requested.filter(|_| {
+            self.0.forced_size.get().is_none() || !self.0.has_answered.get() //
+        });
+        let or = |size, current| if size == 0 { current } else { size };
+        let size = requested.unwrap_or(current);
+        Some(Size::from((or(size.w, current.w), or(size.h, current.h))))
     }
 
     fn is_windowed_fullscreen(&self) -> bool {

@@ -38,7 +38,15 @@ fn open(layout: &mut Layout<TestWindow>, id: usize) {
     open_with(layout, TestWindowParams::new(id));
 }
 
-fn open_with(layout: &mut Layout<TestWindow>, mut params: TestWindowParams) {
+fn open_with(layout: &mut Layout<TestWindow>, params: TestWindowParams) {
+    open_and(layout, params, ActivateWindow::Yes);
+}
+
+fn open_and(
+    layout: &mut Layout<TestWindow>,
+    mut params: TestWindowParams,
+    activate: ActivateWindow,
+) {
     let rules = params.rules.clone().unwrap_or_default();
     let ws = layout.active_workspace().unwrap();
     let width = ws.resolve_default_width(rules.default_width, false);
@@ -56,7 +64,7 @@ fn open_with(layout: &mut Layout<TestWindow>, mut params: TestWindowParams) {
         None,
         is_full_width,
         false,
-        ActivateWindow::Yes,
+        activate,
     );
     layout.verify_invariants();
 }
@@ -99,7 +107,8 @@ fn assert_columns(layout: &Layout<TestWindow>, expected: &[(usize, f64, f64)]) {
     let columns = columns(layout);
     let is_close = columns.len() == expected.len()
         && columns.iter().zip(expected).all(|(a, b)| {
-            a.0 == b.0 && (a.1 - b.1).abs() <= 1.01 && (a.2 - b.2).abs() <= 1.01 //
+            a.0 == b.0 && (a.1 - b.1).abs() <= 1.01 && (a.2 - b.2).abs() <= 1.01
+            //
         });
     assert!(is_close, "{columns:?}\nexpected {expected:?}");
 }
@@ -167,72 +176,168 @@ fn second_window_opens_in_its_width() {
     assert_eq!(width, Some(PresetSize::Proportion(0.5)));
 }
 
-#[test]
-fn nothing_jumps_when_the_second_opens() {
-    for latency in [0, 16, 100, 280] {
-        let mut layout = with(2, 1);
-        open(&mut layout, 2);
-        let frame = |layout: &mut Layout<TestWindow>, ms| {
-            check_ops_on_layout(layout, [Op::AdvanceAnimations { msec_delta: ms }]);
-            columns(layout)
-        };
-        // Until the first window answers it stays as it is, and the new one is next to it.
-        let waiting = [(1, GAP, share(1.)), (2, 2. * GAP + share(1.), share(0.5))];
-        frame(&mut layout, latency);
-        assert_columns(&layout, &waiting);
+/// The window that the pointer hits at this place of the screen.
+fn under(layout: &Layout<TestWindow>, x: f64) -> Option<usize> {
+    let ws = layout.active_workspace().unwrap();
+    let hit = ws.window_under(Point::from((x, 300.)));
+    hit.map(|(window, _)| window.0.id)
+}
 
-        check_ops_on_layout(&mut layout, [Op::Communicate(1)]);
-        assert_columns(&layout, &waiting);
-        let mut last = columns(&layout);
-        for _ in 0..200 {
-            let now = frame(&mut layout, 4);
-            // The first one stays at the left edge, the second one stays next to it.
-            assert!((now[0].1 - GAP).abs() <= 1.01, "{latency}: {now:?}");
-            let seam = now[0].1 + now[0].2 + GAP;
-            assert!((now[1].1 - seam).abs() <= 2.01, "{latency}: {now:?}");
-            // Both only go one way.
-            assert!(now[0].2 <= last[0].2 + 0.01 && now[1].1 <= last[1].1 + 0.01);
-            assert_eq!(now[1].2, last[1].2);
-            last = now;
+fn wait(layout: &mut Layout<TestWindow>, msec_delta: i32) {
+    check_ops_on_layout(layout, [Op::AdvanceAnimations { msec_delta }]);
+}
+
+#[test]
+fn a_new_window_is_at_its_place_at_once() {
+    // Whatever the window that was there does, and with the focus or without it.
+    for center in CENTERINGS {
+        for activate in [ActivateWindow::Yes, ActivateWindow::No] {
+            let mut layout = with_options(options_with(2, center), 1);
+            open_and(&mut layout, TestWindowParams::new(2), activate);
+            let waiting = [(1, GAP, share(1.)), (2, second(), share(0.5))];
+            for ms in [0, 0, 16, 100, 280, 400, 5000] {
+                wait(&mut layout, ms);
+                assert_columns(&layout, &waiting);
+                // The new one is over the other one.
+                assert_eq!(under(&layout, second() + 100.), Some(2));
+                assert_eq!(under(&layout, W - GAP - 5.), Some(2));
+                assert_eq!(under(&layout, second() - 20.), Some(1));
+                // In the middle of the first one, but at the left edge of the second one.
+                let ws = layout.active_workspace().unwrap();
+                let edges = ws.resize_edges_under(Point::from((second() + 20., 360.)));
+                assert_eq!(edges, Some(ResizeEdge::LEFT));
+            }
+            // Nothing keeps drawing for a window that does not answer.
+            assert!(!layout.are_animations_ongoing(None));
+            let focus = layout.focus().map(|win| win.0.id);
+            assert_eq!(focus == Some(2), matches!(activate, ActivateWindow::Yes));
+
+            // The focus does not change it.
+            for id in [1, 2] {
+                check_ops_on_layout(&mut layout, [Op::FocusWindow(id)]);
+                wait(&mut layout, 0);
+                assert_columns(&layout, &waiting);
+                assert_eq!(under(&layout, second() + 100.), Some(2));
+            }
+
+            // It shrinks under the new one, which stays.
+            check_ops_on_layout(&mut layout, [Op::Communicate(1)]);
+            for _ in 0..200 {
+                wait(&mut layout, 4);
+                let now = columns(&layout);
+                assert!((now[0].1 - GAP).abs() <= 1.01, "{now:?}");
+                assert!((now[1].1 - second()).abs() <= 1.01, "{now:?}");
+            }
+            settle(&mut layout);
+            assert_columns(&layout, &[(1, GAP, share(0.5)), (2, second(), share(0.5))]);
         }
-        settle(&mut layout);
-        assert_columns(&layout, &[(1, GAP, share(0.5)), (2, second(), share(0.5))]);
     }
 }
 
 #[test]
-fn a_stuck_window_does_not_hide_the_new_one() {
-    let mut layout = with(2, 1);
-    open(&mut layout, 2);
-    check_ops_on_layout(
-        &mut layout,
-        [
-            Op::AdvanceAnimations { msec_delta: 310 },
-            Op::AdvanceAnimations { msec_delta: 3000 },
-            Op::AdvanceAnimations { msec_delta: 0 },
-        ],
-    );
-    let right = W - GAP - share(0.5);
-    assert_columns(
-        &layout,
-        &[
-            (1, right - GAP - share(1.), share(1.)),
-            (2, right, share(0.5)),
-        ],
-    );
-    assert!(!layout.are_animations_ongoing(None));
-    // And when it answers at last, everything is as it should be.
-    settle(&mut layout);
-    assert_columns(&layout, &[(1, GAP, share(0.5)), (2, second(), share(0.5))]);
+fn a_third_of_three_is_at_its_place_at_once() {
+    let third = share(1. / 3.);
+    let half = share(0.5);
+    let step = third + GAP;
+    for answers in [[1, 2], [2, 1]] {
+        let mut layout = with(3, 2);
+        open(&mut layout, 3);
+        // The second one goes to its place from where it is.
+        let expected = [
+            (1, GAP, half),
+            (2, second(), half),
+            (3, GAP + 2. * step, third),
+        ];
+        assert_columns(&layout, &expected);
+        wait(&mut layout, 5000);
+        wait(&mut layout, 0);
+        let expected = [
+            (1, GAP, half),
+            (2, GAP + step, half),
+            (3, GAP + 2. * step, third),
+        ];
+        assert_columns(&layout, &expected);
+        assert_eq!(under(&layout, GAP + 2. * step + 20.), Some(3));
 
-    // One that does not take the width it is asked for.
-    let mut layout = with(2, 1);
-    let size = Some(Size::from((1100, 500)));
-    check_ops_on_layout(&mut layout, [Op::SetForcedSize { id: 1, size }]);
-    open(&mut layout, 2);
+        for id in answers {
+            check_ops_on_layout(&mut layout, [Op::Communicate(id)]);
+            for _ in 0..100 {
+                wait(&mut layout, 8);
+                let x = columns(&layout)[2].1;
+                assert!((x - GAP - 2. * step).abs() <= 1.01, "{x}");
+            }
+        }
+        let thirds = [
+            (1, GAP, third),
+            (2, GAP + step, third),
+            (3, GAP + 2. * step, third),
+        ];
+        assert_columns(&layout, &thirds);
+    }
+}
+
+#[test]
+fn a_window_that_does_not_take_its_width_gets_its_room() {
+    // It answers with another width, or with the one that it has.
+    for width in [900, share(1.) as i32] {
+        let mut layout = with(2, 1);
+        let size = Some(Size::from((width, 500)));
+        check_ops_on_layout(&mut layout, [Op::SetForcedSize { id: 1, size }]);
+        open(&mut layout, 2);
+        settle(&mut layout);
+        wait(&mut layout, 0);
+        settle(&mut layout);
+        // They do not fit together, so the focused one is shown whole.
+        let right = W - GAP - share(0.5);
+        let width = f64::from(width);
+        let expected = [(1, right - GAP - width, width), (2, right, share(0.5))];
+        assert_columns(&layout, &expected);
+    }
+}
+
+#[test]
+fn other_changes_before_the_answer() {
+    let quarter = share(0.25);
+    let half = share(0.5);
+    let narrow = SizeChange::SetProportion(25.);
+    let open_two = || {
+        let mut layout = with(2, 1);
+        open(&mut layout, 2);
+        layout
+    };
+    let mut layout = open_two();
+    let change = Op::SetWindowWidth {
+        id: Some(1),
+        change: narrow,
+    };
+    run(&mut layout, change);
+    assert_columns(&layout, &[(1, GAP, quarter), (2, 2. * GAP + quarter, half)]);
+
+    let mut layout = open_two();
+    check_ops_on_layout(&mut layout, [Op::FocusWindow(1), Op::MaximizeColumn]);
     settle(&mut layout);
-    let columns = columns(&layout);
-    assert!((columns[1].1 - right).abs() <= 1.01, "{columns:?}");
+    wait(&mut layout, 0);
+    settle(&mut layout);
+    let full = share(1.);
+    assert_columns(&layout, &[(1, GAP, full), (2, 2. * GAP + full, half)]);
+
+    let mut layout = open_two();
+    run(&mut layout, Op::CloseWindow(2));
+    assert_columns(&layout, &[(1, GAP, full)]);
+
+    let mut layout = open_two();
+    run(&mut layout, Op::CloseWindow(1));
+    assert_columns(&layout, &[(2, GAP, full)]);
+
+    let mut layout = open_two();
+    let away = Op::MoveWindowToWorkspace {
+        window_id: Some(1),
+        workspace_idx: 1,
+    };
+    run(&mut layout, away);
+    assert_columns(&layout, &[(2, GAP, full)]);
+    run(&mut layout, Op::FocusWorkspaceDown);
+    assert_columns(&layout, &[(1, GAP, full)]);
 }
 
 #[test]

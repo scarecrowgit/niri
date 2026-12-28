@@ -214,6 +214,10 @@ pub struct Column<W: LayoutElement> {
     /// columns there are (with `share-width-up-to`).
     shares_width: bool,
 
+    /// ashd: the width that the windows are going to have, while they still have to shrink to it.
+    /// The other columns stand as if they had it already.
+    placed_width: Option<f64>,
+
     /// Whether this column is going to be fullscreen.
     ///
     /// This is the compositor-side fullscreen state, so it changes immediately upon
@@ -386,7 +390,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         self.parent_area = parent_area;
         self.scale = scale;
         self.options = options;
-        self.share_widths(Transaction::new()); // ashd
+        self.share_widths(None, self.active_column_idx, Transaction::new()); // ashd
 
         // Apply always-center and such right away.
         if !self.columns.is_empty() && !self.view_offset.is_gesture() {
@@ -1080,6 +1084,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
             self.scale,
             self.options.clone(),
         );
+        column.placed_width = None; // ashd
         self.data.insert(idx, ColumnData::new(&column));
         self.columns.insert(idx, column);
         self.partings.item_inserted(idx); // ashd
@@ -1087,7 +1092,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         if !was_empty && idx <= self.active_column_idx {
             self.active_column_idx += 1;
         }
-        self.share_widths(Transaction::new()); // ashd
+        self.share_widths(Some(idx), self.active_column_idx, Transaction::new()); // ashd
 
         // Animate movement of other columns.
         let offset = self.column_x(idx + 1) - self.column_x(idx);
@@ -1143,7 +1148,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
     ) -> RemovedTile<W> {
         // If this is the only tile in the column, remove the whole column.
         if self.columns[column_idx].tiles.len() == 1 {
-            let mut column = self.remove_column_by_idx(column_idx, transaction, anim_config);
+            let mut column = self.remove_column_by_idx(column_idx, anim_config);
             column.tiles[tile_idx].keeps_width = !column.shares_width; // ashd
             return RemovedTile {
                 tile: column.tiles.remove(tile_idx),
@@ -1222,7 +1227,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
 
         column.update_tile_sizes_with_transaction(true, transaction);
         self.data[column_idx].update(column);
-        let offset = prev_width - column.width();
+        let offset = prev_width - self.data[column_idx].width; // ashd: as it is placed
 
         // Animate movement of the other columns.
         if self.active_column_idx <= column_idx {
@@ -1251,13 +1256,12 @@ impl<W: LayoutElement> ScrollingSpace<W> {
             return None;
         }
 
-        Some(self.remove_column_by_idx(self.active_column_idx, Transaction::new(), None))
+        Some(self.remove_column_by_idx(self.active_column_idx, None))
     }
 
     pub fn remove_column_by_idx(
         &mut self,
         column_idx: usize,
-        transaction: Transaction, // ashd: the others may resize
         anim_config: Option<niri_config::Animation>,
     ) -> Column<W> {
         // Animate movement of the other columns.
@@ -1301,7 +1305,10 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         if self.columns.is_empty() {
             return column;
         }
-        self.share_widths(transaction); // ashd
+        // ashd: the view offset still counts from where the active column was. Not in the transaction
+        // of the window that closes: it would stay on the screen until the others have resized.
+        let view_idx = self.active_column_idx - usize::from(column_idx < self.active_column_idx);
+        self.share_widths(None, view_idx, Transaction::new());
 
         let view_config = anim_config.unwrap_or(self.options.animations.horizontal_view_movement.0);
 
@@ -3156,13 +3163,11 @@ impl<W: LayoutElement> ScrollingSpace<W> {
             return;
         }
 
-        let mut first = true;
-
         // This matches self.tiles_with_render_positions().
-        for (col, col_pos) in self.columns_with_render_positions() {
+        // ashd: but for windows that still have to shrink, they are behind the others.
+        for (col, col_pos, mut first) in self.columns_front_to_back() {
             // Skip columns belonging to a different render layer.
             if layer.is_normal() == col.is_moving_between_workspaces() {
-                first = false;
                 continue;
             }
 
@@ -3225,7 +3230,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
     pub fn window_under(&self, pos: Point<f64, Logical>) -> Option<(&W, HitType)> {
         // This matches self.tiles_with_render_positions().
         let scale = self.scale;
-        for (col, col_pos) in self.columns_with_render_positions() {
+        for (col, col_pos, _) in self.columns_front_to_back() {
             // Hit the tab indicator.
             if col.display_mode == ColumnDisplay::Tabbed && col.sizing_mode().is_normal() {
                 let col_pos = col_pos.to_physical_precise_round(scale).to_logical(scale);
@@ -4238,6 +4243,7 @@ impl<W: LayoutElement> Column<W> {
             preset_width_idx,
             is_full_width,
             shares_width,
+            placed_width: None, // ashd
             is_pending_maximized: false,
             is_pending_fullscreen: false,
             display_mode,
@@ -5081,6 +5087,11 @@ impl<W: LayoutElement> Column<W> {
     }
 
     fn width(&self) -> f64 {
+        // ashd: the room that it takes in the strip.
+        self.placed_width.unwrap_or_else(|| self.tiles_width())
+    }
+
+    fn tiles_width(&self) -> f64 {
         let mut tiles_width = self
             .data
             .iter()

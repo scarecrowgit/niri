@@ -5,21 +5,25 @@
 //! by the user or by a window rule, keeps it: see [`Column::shares_width`]. A maximized column
 //! (`maximize-column`) stays full until that is toggled off. Both still count.
 //!
-//! A strip that fits on the screen is shown whole, from the left gap on. The windows need a moment
-//! to take their new widths. Until then the view goes by the widths they were asked for, so that
-//! it does not scroll there and back.
+//! A strip that fits on the screen is shown whole, from the left gap on.
+//!
+//! Windows need a moment to take a new width, and some never do. Nothing waits for them when a
+//! column comes: [`Column::placed_width`] is the width that a column is going to have, and all other
+//! ones stand where it says. Until the window has shrunk it reaches under its neighbors. When a
+//! column went and the others are to grow, the view waits for them instead, for a while.
 
 use std::time::Duration;
 
 use niri_config::{CenterFocusedColumn, PresetSize};
 use ordered_float::NotNan;
+use smithay::utils::{Logical, Point};
 
 use super::{Column, ColumnWidth, ScrollingSpace};
 use crate::layout::LayoutElement;
 use crate::utils::transaction::Transaction;
 
-/// For how long the view goes by the requested widths. After that a window is taken to be stuck,
-/// and the active column has to be visible anyway. As long as the time limit of a transaction.
+/// For how long the view waits for windows that are to grow, so that it can move together with them.
+/// As long as the time limit of a transaction.
 const MAX_WAIT: Duration = Duration::from_millis(300);
 
 /// State of the shared widths of a strip.
@@ -27,7 +31,7 @@ const MAX_WAIT: Duration = Duration::from_millis(300);
 pub(super) struct ShareWidth {
     /// The columns are being rearranged; the widths follow at the end.
     is_paused: bool,
-    /// Until when the view goes by the requested widths.
+    /// Until when the view waits for windows to grow.
     wait_until: Option<Duration>,
 }
 
@@ -50,7 +54,15 @@ impl<W: LayoutElement> ScrollingSpace<W> {
     }
 
     /// Gives the columns that share the screen the width for how many there are now.
-    pub(super) fn share_widths(&mut self, transaction: Transaction) {
+    ///
+    /// The view offset counts from the column at `view_idx`. The column `added` was not there before
+    /// and is at its place at once.
+    pub(super) fn share_widths(
+        &mut self,
+        added: Option<usize>,
+        view_idx: usize,
+        transaction: Transaction,
+    ) {
         let count = self.columns.len().min(self.share_up_to());
         if count == 0 || self.share.is_paused {
             return;
@@ -61,9 +73,54 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         for column in &mut self.columns {
             has_changed |= column.set_shared_width(width, &transaction);
         }
-        if has_changed {
+        self.place_columns(added, view_idx, true);
+        if has_changed && self.has_growing_columns() {
             self.share.wait_until = Some(self.clock.now() + MAX_WAIT);
         }
+    }
+
+    /// Updates which columns take less room than their windows still have. The other ones move
+    /// there from where they were, and the view stays where it is.
+    ///
+    /// Returns whether any of them moves.
+    fn place_columns(&mut self, added: Option<usize>, view_idx: usize, is_sharing: bool) -> bool {
+        if !is_sharing && !self.has_overlapping_columns() {
+            return false;
+        }
+
+        let before: Vec<_> = self.column_xs(self.data.iter().copied()).collect();
+        for (column, data) in self.columns.iter_mut().zip(&mut self.data) {
+            column.update_placed_width(is_sharing);
+            data.update(column);
+        }
+        let after: Vec<_> = self.column_xs(self.data.iter().copied()).collect();
+        if before == after {
+            return false;
+        }
+
+        let config = self.options.animations.window_resize.anim;
+        for (idx, column) in self.columns.iter_mut().enumerate() {
+            let offset = before[idx] - after[idx];
+            if offset != 0. && added != Some(idx) {
+                column.animate_move_x_from_with_config(offset, config);
+            }
+        }
+        self.view_offset.offset(before[view_idx] - after[view_idx]);
+        true
+    }
+
+    /// The columns with their positions from the front to the back, and whether it is the active
+    /// one. Windows that still have to shrink are behind the ones that already have their place.
+    pub(super) fn columns_front_to_back(
+        &self,
+    ) -> impl Iterator<Item = (&Column<W>, Point<f64, Logical>, bool)> {
+        let columns = || {
+            let columns = self.columns_with_render_positions().enumerate();
+            columns.map(|(idx, (column, pos))| (column, pos, idx == 0))
+        };
+        let in_place = columns().filter(|(column, _, _)| column.placed_width.is_none());
+        let to_shrink = columns().filter(|(column, _, _)| column.placed_width.is_some());
+        in_place.chain(to_shrink)
     }
 
     /// Leaves the widths alone while the columns are taken apart or put together.
@@ -73,7 +130,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
 
     pub(in crate::layout) fn resume_sharing(&mut self) {
         self.share.is_paused = false;
-        self.share_widths(Transaction::new());
+        self.share_widths(None, self.active_column_idx, Transaction::new());
         self.show_whole_strip(None);
     }
 
@@ -101,11 +158,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         }
 
         let columns = self.columns.iter();
-        let widths = columns.map(|column| match self.share.is_waiting() {
-            true => column.expected_width(),
-            false => column.width(),
-        });
-        let total = widths.sum::<f64>() + layout.gaps * (count + 1) as f64;
+        let total = columns.map(Column::width).sum::<f64>() + layout.gaps * (count + 1) as f64;
         // Every window is rounded to whole pixels.
         total <= self.working_area.size.w + count as f64
     }
@@ -115,9 +168,14 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         -self.options.layout.gaps - self.working_area.loc.x - self.column_x(idx)
     }
 
-    fn has_pending_widths(&self) -> bool {
+    pub(in crate::layout) fn has_overlapping_columns(&self) -> bool {
         let mut columns = self.columns.iter();
-        columns.any(|column| (column.expected_width() - column.width()).abs() >= 1.)
+        columns.any(|column| column.placed_width.is_some())
+    }
+
+    fn has_growing_columns(&self) -> bool {
+        let mut columns = self.columns.iter();
+        columns.any(|column| column.expected_width() >= column.tiles_width() + 1.)
     }
 
     /// Moves the view so that the whole strip is visible, if it fits.
@@ -125,7 +183,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
     /// When columns are about to grow into a hole, the view moves together with them instead (see
     /// [`Self::update_view_after_resize`]).
     pub(super) fn show_whole_strip(&mut self, config: Option<niri_config::Animation>) {
-        if self.shows_whole_strip() && !(self.share.is_waiting() && self.has_pending_widths()) {
+        if self.shows_whole_strip() && !(self.share.is_waiting() && self.has_growing_columns()) {
             self.aim_view(config);
         }
     }
@@ -151,13 +209,18 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         }
     }
 
-    /// Ends the wait for the new widths when they are there, or when it took too long.
+    /// Follows windows that were asked for yet another width, and ends the wait for windows that
+    /// are to grow when they did, or when it took too long.
     pub(super) fn advance_sharing(&mut self) {
+        if self.place_columns(None, self.active_column_idx, false) {
+            self.update_view_after_resize(self.options.animations.window_resize.anim);
+        }
+
         let Some(wait_until) = self.share.wait_until else {
             return;
         };
         let is_late = self.clock.should_complete_instantly() || wait_until <= self.clock.now();
-        let is_pending = self.has_pending_widths();
+        let is_pending = self.has_growing_columns();
         if is_late || !is_pending {
             self.share.wait_until = None;
             if is_pending || self.shows_whole_strip() {
@@ -198,7 +261,20 @@ impl<W: LayoutElement> Column<W> {
         true
     }
 
-    /// [`Self::width`] once the windows have the sizes that they were asked for.
+    /// Updates [`Column::placed_width`]. Only sharing begins it; it is over when the windows
+    /// have shrunk, or are not going to.
+    fn update_placed_width(&mut self, is_sharing: bool) {
+        let can_begin = is_sharing && self.shares_width;
+        if self.placed_width.is_none() && !can_begin {
+            return;
+        }
+        let is_normal = self.sizing_mode().is_normal() && self.pending_sizing_mode().is_normal();
+        let expected = self.expected_width();
+        let shrinks = is_normal && expected <= self.tiles_width() - 1.;
+        self.placed_width = shrinks.then_some(expected);
+    }
+
+    /// [`Self::tiles_width`] once the windows have the sizes that they were asked for.
     fn expected_width(&self) -> f64 {
         let widths = self.tiles.iter().map(|tile| {
             let size = tile.tile_expected_or_current_size();

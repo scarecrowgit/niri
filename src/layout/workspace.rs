@@ -2018,8 +2018,20 @@ impl<W: LayoutElement> Workspace<W> {
             return self.canvas_resize_edges_under(pos);
         }
 
+        // ashd: the one that is drawn on top.
+        let on_top = self.scrolling.has_overlapping_columns();
+        let on_top = on_top.then(|| self.window_under(pos).map(|(win, _)| win.id().clone()));
+
         self.tiles_with_render_positions()
             .find_map(|(tile, tile_pos, visible)| {
+                // ashd
+                if on_top
+                    .as_ref()
+                    .is_some_and(|id| id.as_ref() != Some(tile.window().id()))
+                {
+                    return None;
+                }
+
                 // This logic should be consistent with window_under() in when it returns Some vs.
                 // None.
                 if !visible {
